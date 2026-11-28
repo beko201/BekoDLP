@@ -2,7 +2,7 @@
 
 An independent Windows app for downloading videos, audio, and playlists from YouTube and other sites supported by [yt-dlp](https://github.com/yt-dlp/yt-dlp). Choose your output format, trim clips, and manage downloads through an English or Turkish interface.
 
-The current source version is **1.2**. The portable application targets **Windows x64**.
+The current source version is **1.2.1**. The portable application targets **Windows x64**.
 BekoDLP uses yt-dlp for downloading and FFmpeg for media processing, with a
 PySide6/Qt interface. It is not affiliated with the yt-dlp project.
 
@@ -55,14 +55,34 @@ Choose **Language → Türkçe** to switch to Turkish. Language and output prefe
 
 ## Output and processing
 
-**Original** preserves matching source codecs; **Automatic** selects a compatible
+**Keep source codec** preserves matching source codecs; **Automatic** selects a compatible
 container. Quality and bitrate settings apply when conversion is needed.
+Separate video and audio streams may be merged into MP4, WebM or MKV without
+re-encoding. This preserves the codecs, rather than the original file container.
+
+**Download source file unchanged** saves a single HTTP source file containing
+both video and audio, preserving its container and bytes. It disables conversion,
+trimming, subtitles, cover artwork and chapter processing. Only combined files
+within the resolution limit are considered; manual source choices override that
+limit. Separate streams, live/fragmented sources and sources with unknown codecs
+are unavailable in this mode. If no suitable file exists, the task fails with an
+explanation instead of merging or converting it. Cookies, network settings and
+file naming remain available. The option is off by default.
 Video output preserves silent sources without adding an audio track. Audio-only
 output requires an audio stream.
 Output choices are captured when tasks are added; changing defaults does not
 change existing tasks.
+Automatic downloads prefer the provider's original/default audio track before
+codec or bitrate preferences. Explicit source selections keep the chosen track.
 
 ### Settings profiles
+
+The main screen keeps the URL, mode, quality and download folder together.
+Open **Advanced options** for the **Format**, **Trim**, **Extras**, **Connection**
+and **Performance** sections. Format includes settings profiles, source file mode,
+**Source formats…** and file naming. The summary shows active trimming, cookies
+and extras even when advanced settings are collapsed. Scrolling over closed
+selectors, spin boxes or section tabs scrolls the form without changing settings.
 
 The **Settings profile** selector offers Music, Original archive and Smaller file
 presets. Choose a profile to apply it, or use **Save profile…** to save your current
@@ -113,14 +133,25 @@ are available:
   never retries by downloading the full video. Section mode rejects speed
   limits and SOCKS proxies because FFmpeg cannot honor them.
 
+Theora sources require **Download full source and trim** for accurate timestamps.
+With **Keep source codec**, cuts use FFmpeg's `libtheora` encoder and the selected
+conversion quality. Section-only requests are rejected before transfer rather
+than silently downloading the full source.
+
 Without a trim range, normal downloading is used. Section-mode traffic depends
 on the source's seeking support and may include headers and surrounding
 keyframes. Original timestamps are retained for audio/video synchronization
 and subtitle offsets. Cookies and extractor headers are passed through yt-dlp;
 if section authentication fails, try full-source mode.
 
-Copied video can start at an earlier keyframe. Select a different video codec
-to re-encode for exact cuts. The download method is saved with each task; older
+Resolution limits apply to the shorter side: a vertical 144×256 Short is 144p.
+Provider durations rounded to whole seconds are accounted for when a section
+reaches the end of the media.
+
+Timed video cuts are always re-encoded for precise start and end boundaries,
+including with **Keep source codec** selected. That option retains the codec;
+conversion quality still applies to the cut. Re-encoding can be slower and lossy.
+A failed cut stops the task rather than publishing uncut video. The download method is saved with each task; older
 saved tasks retain full-source behavior.
 
 Use **Advanced options → Multiple time ranges** for several clips from the same video.
@@ -132,8 +163,8 @@ clip uses the selected codecs, cover and subtitles, with captions shifted to its
 own start. Chapter markers can be embedded; chapter splitting is a separate mode.
 Numbered clips are published together in a folder using the naming template.
 The queue preserves the ranges, and a failed cut never falls back to a full video.
-Copied video can start at the preceding keyframe; choose a different video codec
-to re-encode for exact cuts.
+Each video range is re-encoded for precise boundaries, including when keeping
+the source codec.
 
 ### Chapters
 
@@ -148,6 +179,11 @@ chapters keep the normal output with a warning. Separate files are published tog
 succeeds. The queue retains the chapter choice and completed folder path.
 
 ## Playlists and queue
+
+The overall progress bar measures queue processing. Completed, failed and
+cancelled tasks count as finished; failed downloads are counted separately in
+the status bar. Check each task's status for its download result. Retrying a
+failed task makes it pending again and reduces overall progress accordingly.
 
 ### Select playlist entries
 

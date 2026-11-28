@@ -70,7 +70,7 @@ def validate_settings(data):
     choices = {"language": ('en', 'tr'), 'chapter_mode': ('none', 'embed', 'split'), 'embed_cover': ('off', 'on'), 'trim_download_mode': ('section', 'full'), 'subtitle_mode': SUBTITLE_MODES, 'subtitle_auto': ('off', 'on'),
                'subtitle_format': ('srt', 'vtt'), "cookie_mode": ('none', 'file', 'browser'),
                "cookie_browser": COOKIE_BROWSERS, "quality": QUALITIES,
-               "output_mode": ("video", "audio"), "container": tuple(CONTAINERS),
+               "output_mode": ("video", "audio"), "output_handling": ('processed', 'source'), "container": tuple(CONTAINERS),
                "video_codec": tuple(VIDEO_CODECS), "audio_codec": tuple(AUDIO_CODECS),
                "audio_bit_depth": AUDIO_BIT_DEPTHS, "audio_bitrate": AUDIO_BITRATES, "video_quality": ("high", "balanced", "small")}
     ranges = {"workers": (1, MAX_WORKERS), "video_workers": (1, MAX_VIDEO_WORKERS),

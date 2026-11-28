@@ -200,11 +200,19 @@ class TaskManager:
 
     def add_warning(self, tid, message):
         with self.tasks_lock:
-            if tid in self.tasks:
-                warnings = self.tasks[tid].setdefault("warnings", [])
-                if message not in warnings:
-                    warnings.append(message)
-                    self._queue_revision += 1
+            task = self.tasks.get(tid)
+            if task is None:
+                return
+            warnings = task.setdefault("warnings", [])
+            if message in warnings:
+                return
+            warnings.append(message)
+            self._queue_revision += 1
+            fields = {'task': tid, 'attempt': task.get('attempt', 0),
+                      'stage': task.get('_log_stage', 'resolve')}
+        # Persist user-visible task warnings too; perform file I/O outside the task lock.
+        log_warning('Task warning', message,
+                    event='task_warning', component='task_manager', **fields)
 
     def should_check_disk(self, tid, now):
         with self.tasks_lock:

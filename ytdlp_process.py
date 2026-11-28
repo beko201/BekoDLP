@@ -145,7 +145,7 @@ class YtDlpProcess:
             args += ['--download-sections', f'*{start:.9f}-' + (f'{end:.9f}' if end is not None else 'inf'),
                      '--downloader-args', 'ffmpeg_o:-copyts -start_at_zero -avoid_negative_ts disabled -movflags +faststart',
                      '--no-force-keyframes-at-cuts']
-        mapping = {'format': '--format', 'outtmpl': '--output', 'ffmpeg_location': '--ffmpeg-location',
+        mapping = {'format': '--format', 'fixup': '--fixup', 'outtmpl': '--output', 'ffmpeg_location': '--ffmpeg-location',
                    'merge_output_format': '--merge-output-format', 'socket_timeout': '--socket-timeout',
                    'retries': '--retries', 'fragment_retries': '--fragment-retries',
                    'extractor_retries': '--extractor-retries',

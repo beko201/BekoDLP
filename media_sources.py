@@ -13,7 +13,7 @@ from errors import DownloadCancelled
 from download_support import _check_cancelled, _network_options
 from file_utils import safe_filesize
 from errors import MediaOperationError
-from source_formats import selected_sources
+from source_formats import selected_sources, source_file_available, SOURCE_FILE_UNAVAILABLE
 
 
 MAX_EBML_HEADER_BYTES = 64 * 1024
@@ -134,7 +134,12 @@ class SourcePreparer:
                 raise MediaOperationError('The section timeline could not be verified. Select full download and trim.')
             if end is not None and info.duration:
                 end = min(end, info.duration)
-            if end is not None and sources.duration and origin + sources.duration < end - .25:
+            # Providers such as YouTube round the full duration up to a second.
+            # Only a cut reaching that advertised EOF gets the rounding allowance.
+            rounded_eof = (end is not None and info.duration and end == info.duration
+                           and float(info.duration).is_integer())
+            tolerance = 1.0 if rounded_eof else .25
+            if end is not None and sources.duration and origin + sources.duration < end - tolerance:
                 raise MediaOperationError('The downloaded section ended before the requested end time.')
             sources = replace(sources, timeline_origin=origin, section_downloaded=True)
         if sources.duration and sources.duration != info.duration:
@@ -147,27 +152,53 @@ class SourcePreparer:
         explicit = selected_sources(info, task) if task.get('source_selection', 'auto') == 'manual' else None
         if explicit is not None:
             return explicit
+        if task.get('output_handling') == 'source':
+            raw = info._media_info.info
+            allowed = {fmt['format_id'] for fmt in raw.get('formats', []) if source_file_available(fmt)}
+            candidates = [stream for stream in info.progressive_formats(max_height=resolution_height(task['quality']))
+                          if stream.format_id in allowed]
+            if raw.get('is_live') or not candidates:
+                raise MediaOperationError(SOURCE_FILE_UNAVAILABLE)
+            return (candidates[0],)
         want_video, want_audio = task.get("video_codec", "original"), task.get("audio_codec", "original")
+        audio_sources = info.audio_only_formats()
         if task["output_mode"] == "audio":
-            stream = SourcePreparer._prefer(info.audio_only_formats(), want_audio, "audio_codec")
+            stream = SourcePreparer._prefer([*audio_sources, *info.progressive_formats()], want_audio, "audio_codec")
             return (stream,) if stream else ()
         height = resolution_height(task["quality"])
         progressive = info.progressive_formats(max_height=height)
         videos = info.video_only_formats(max_height=height)
-        best = max((s.height for s in progressive + videos), default=None)
-        progressive = [s for s in progressive if s.height == best]
-        videos = [s for s in videos if s.height == best]
+        preferred_complete = {id(stream) for stream in progressive}
+        if want_audio != 'none':
+            preferred = SourcePreparer._preferred_audio([*audio_sources, *progressive])
+            preferred_ids = {id(stream) for stream in preferred}
+            audio_sources = [stream for stream in audio_sources if id(stream) in preferred_ids]
+            preferred_complete = {id(stream) for stream in progressive if id(stream) in preferred_ids}
+            original_progressive = [stream for stream in progressive if id(stream) in preferred_complete]
+            if original_progressive:
+                progressive = original_progressive
+            elif videos:
+                progressive = []
+            if preferred and not audio_sources:
+                # The original audio exists only in a combined source. Keep it
+                # rather than selecting a higher-resolution dubbed alternative.
+                videos = []
+        def quality(stream):
+            return getattr(stream, 'quality_height', stream.height)
+        best = max((quality(s) for s in progressive + videos), default=None)
+        progressive = [s for s in progressive if quality(s) == best]
+        videos = [s for s in videos if quality(s) == best]
         candidates = progressive + videos
         if want_video != "original":
             matching = [s for s in candidates if canonical_codec(s.video_codec) == want_video]
             candidates = matching or candidates
-        complete = next((s for s in candidates if s.is_progressive and want_audio != "none"
+        complete = next((s for s in candidates if s.is_progressive and id(s) in preferred_complete and want_audio != "none"
                          and (want_audio == "original" or canonical_codec(s.audio_codec) == want_audio)), None)
         video = complete or next((s for s in candidates if s.only_video), None) or next(iter(candidates), None)
         if video is None:
             return ()
-        if video.only_video and want_audio != "none":
-            audio = SourcePreparer._prefer(info.audio_only_formats(), want_audio, "audio_codec")
+        if want_audio != "none" and (video.only_video or id(video) not in preferred_complete):
+            audio = SourcePreparer._prefer(audio_sources, want_audio, "audio_codec")
             if audio:
                 return video, audio
         return (video,)
@@ -205,7 +236,8 @@ class SourcePreparer:
             input_number, stream["index"], stream.get("codec_type", ""), canonical_codec(stream.get("codec_name")),
             read_bit_depth(stream), self._positive_int(stream.get("sample_rate")),
             self._positive_int(stream.get("channels")))
-            for input_number, probe in enumerate(probes) for stream in probe["streams"])
+            for input_number, probe in enumerate(probes) for stream in probe["streams"]
+            if not (len(paths) == 2 and input_number == 0 and stream.get('codec_type') == 'audio'))
         names = tuple(probe["format"].get("format_name", "") for probe in probes)
         doctype, faststart = None, False
         # Only a single video input can bypass processing. Missing optional
@@ -234,7 +266,17 @@ class SourcePreparer:
         return value if value > 0 else None
 
     @staticmethod
+    def _preferred_audio(streams):
+        if not streams:
+            return []
+        def priority(stream):
+            return getattr(stream, 'audio_language_priority', (0, False, False))
+        best = max(priority(stream) for stream in streams)
+        return [stream for stream in streams if priority(stream) == best]
+
+    @staticmethod
     def _prefer(streams, codec, attribute):
+        streams = SourcePreparer._preferred_audio(streams)
         return next((s for s in streams if (canonical_codec(getattr(s, attribute, "")) == codec
                     or codec == "lpcm" and canonical_codec(getattr(s, attribute, "")).startswith("pcm_"))),
                     None) or next(iter(streams), None)
@@ -247,8 +289,8 @@ class SourcePreparer:
     def selector_expression(task):
         height = 0 if task["output_mode"] == "audio" else resolution_height(task["quality"])
         return "ba/b" if task["output_mode"] == "audio" else (
-            f"bv*[height<={height}]+ba/b[height<={height}]" if task["audio_codec"] != "none"
-            else f"bv[height<={height}]/b[height<={height}]")
+            f"bv*[height<={height}]+ba/bv*[width<={height}]+ba/b[height<={height}]/b[width<={height}]" if task["audio_codec"] != "none"
+            else f"bv[height<={height}]/bv[width<={height}]/b[height<={height}]/b[width<={height}]")
 
     def _selector(self, tid, worker, url, info, task, folder):
         selector = self.selector_expression(task)

@@ -304,19 +304,30 @@ def _is_expired_media_error(error):
 
 class YTFormat:
     """Expose yt-dlp format metadata through the stream attributes used by the engine."""
-    def __init__(self, fmt: dict, duration=0, media_info=None):
+    def __init__(self, fmt: dict, duration=0, media_info=None, *, original_language=None):
         self._media_info = media_info
         self.format_id = fmt.get('format_id')
         self.protocol = fmt.get('protocol') or ''
         self.ext = fmt.get('ext') or 'mp4'
         self.subtype = self.ext
         self.height = fmt.get('height')
+        self.width = fmt.get('width')
+        # Resolution labels describe the shorter side (144x256 is a 144p Short).
+        self.quality_height = min(self.height, self.width) if self.height and self.width else self.height
         vcodec = fmt.get('vcodec') or 'none'
         acodec = fmt.get('acodec') or 'none'
         self.video_codec = vcodec if vcodec != 'none' else None
         self.audio_codec = acodec if acodec != 'none' else None
         self.codec_rank = _video_codec_rank(self.video_codec)
         self.abr = fmt.get('abr') or 0
+        self.language = fmt.get('language') if isinstance(fmt.get('language'), str) else ''
+        preference = fmt.get('language_preference')
+        self.language_preference = preference if type(preference) in (int, float) and math.isfinite(preference) else 0
+        language = self.language.lower().replace('_', '-')
+        original = (original_language if isinstance(original_language, str) else '').lower().replace('_', '-')
+        self.audio_language_priority = (self.language_preference,
+            bool(language and original and language == original),
+            bool(language and original and language.split('-')[0] == original.split('-')[0]))
         self._filesize = fmt.get('filesize') or fmt.get('filesize_approx') or 0
         # Estimate missing sizes from duration and bitrate in kbit/s.
         if not self._filesize:
@@ -345,31 +356,32 @@ class YTInfo:
         self.title = info.get('title') or 'Unnamed'
         self.thumbnail_url = info.get('thumbnail')
         self.duration = info.get('duration') or 0
-        self.formats = [YTFormat(f, self.duration, self._media_info) for f in (info.get('formats') or [])]
+        self.formats = [YTFormat(f, self.duration, self._media_info, original_language=info.get('language'))
+                        for f in (info.get('formats') or [])]
 
     def progressive_formats(self, height=None, *, max_height=None):
         res = [f for f in self.formats if f.is_progressive]
         if height:
-            res = [f for f in res if f.height == height]
+            res = [f for f in res if f.quality_height == height]
         if max_height is not None:
-            res = [f for f in res if f.height is not None and 0 < f.height <= max_height]
+            res = [f for f in res if f.quality_height is not None and 0 < f.quality_height <= max_height]
         # Prefer higher resolution, then AV1, VP9 and H.264 at the same height.
-        res.sort(key=lambda f: (f.height or 0, f.codec_rank), reverse=True)
+        res.sort(key=lambda f: (f.quality_height or 0, f.audio_language_priority, f.codec_rank), reverse=True)
         return res
 
     def video_only_formats(self, height=None, *, max_height=None):
         res = [f for f in self.formats if f.only_video]
         if height:
-            res = [f for f in res if f.height == height]
+            res = [f for f in res if f.quality_height == height]
         if max_height is not None:
-            res = [f for f in res if f.height is not None and 0 < f.height <= max_height]
+            res = [f for f in res if f.quality_height is not None and 0 < f.quality_height <= max_height]
         # Prefer higher resolution, then AV1, VP9 and H.264 at the same height.
-        res.sort(key=lambda f: (f.height or 0, f.codec_rank), reverse=True)
+        res.sort(key=lambda f: (f.quality_height or 0, f.codec_rank), reverse=True)
         return res
 
     def audio_only_formats(self):
         res = [f for f in self.formats if f.only_audio]
-        res.sort(key=lambda f: (f.abr or 0), reverse=True)
+        res.sort(key=lambda f: (f.audio_language_priority, f.abr or 0), reverse=True)
         return res
 
 

@@ -5,7 +5,7 @@ from copy import copy
 
 from media_options import canonical_codec, validate_output_options
 from media_plan import StreamAction, build_output_plan, read_bit_depth, retry_output_plan
-from media_probe import probe_duration
+from media_probe import probe_duration, probe_video_frame_duration
 from media_sources import SourcePreparer, read_ebml_doctype, read_mp4_faststart
 from errors import DownloadCancelled, InsufficientDiskSpace
 from time_utils import validate_trim_range
@@ -23,16 +23,20 @@ def build_ffmpeg_command(ffmpeg, sources, plan, destination, *, trim=None):
         raise ValueError("An original-file preservation plan does not need FFmpeg.")
     if plan.needs_encoders:
         raise ValueError("Resolve the required encoders before building the FFmpeg command.")
+    # Ogg/Theora input seeking can yield shifted decoded timestamps. Decode
+    # from the beginning and let output seeking select the exact source range.
+    output_seek = (trim is not None and plan.video.action == StreamAction.ENCODE
+                   and plan.video.source.codec == 'theora')
     cmd = [ffmpeg, "-y"]
     for path in sources.paths:
         # Seek every input to the same source time before decoding/encoding.
-        if trim is not None and trim[0] is not None:
+        if trim is not None and trim[0] is not None and not output_seek:
             cmd += ["-ss", str(trim[0])]
         cmd += ["-i", str(path)]
     if trim is not None:
         # Discard audio packet/cluster preroll as well as encoder delay. Copied
         # video must already have been aligned to a keyframe by the executor.
-        cmd += ['-ss', '0']
+        cmd += ['-ss', str(trim[0] or 0) if output_seek else '0']
     if trim is not None and trim[1] is not None:
         cmd += ["-t", str(trim[1] - (trim[0] or 0))]
     for kind, stream in (("v", plan.video), ("a", plan.audio)):
@@ -43,6 +47,15 @@ def build_ffmpeg_command(ffmpeg, sources, plan, destination, *, trim=None):
         cmd += ["-map", f"{source.input_number}:{source.stream_index}", "-c:" + kind,
                 "copy" if stream.action == StreamAction.COPY else stream.encoder]
         cmd += stream.options
+        if trim is not None and kind == 'v' and stream.action == StreamAction.ENCODE and not output_seek:
+            # Filter the original seek-relative timestamps before resetting them.
+            # Otherwise a late first frame shifts frames beyond the requested
+            # end into the output, especially at low frame rates.
+            filters = []
+            if trim[1] is not None:
+                filters.append(f'trim=start=0:end={trim[1] - (trim[0] or 0)}')
+            filters.append('setpts=PTS-STARTPTS')
+            cmd += ['-vf', ','.join(filters)]
     if plan.container in ("mp4", "m4a"):
         cmd += ["-movflags", "+faststart"]
     if plan.container in ("opus", "ogg") and plan.audio.target_codec == "opus":
@@ -98,6 +111,17 @@ class ConfiguredOutput:
 
     def _process(self, tid, worker, url, info, task, folder, title):
         validate_output_options(task)
+        if task.get('output_handling') == 'source':
+            sources = self.sources.prepare(tid, worker, url, info, task, folder)
+            if len(sources.paths) != 1 or not all(any(stream.kind == kind for stream in sources.streams)
+                                               for kind in ('video', 'audio')):
+                raise MediaOperationError('The downloaded source file must contain both video and audio.')
+            self.check_cancelled(tid)
+            source = sources.paths[0]
+            destination = self.engine._dedupe_path(os.path.join(folder, title + source.suffix), tid)
+            self.engine._replace_media(source, destination)
+            self.manager.report_stage_progress(tid, 'verification', 1)
+            return destination
         ranges = validate_range_options(task)
         if ranges:
             return self.process_ranges(tid, worker, url, info, task, folder, ranges)
@@ -129,44 +153,35 @@ class ConfiguredOutput:
             try:
                 if sources.duration and (start or 0) >= sources.duration:
                     raise MediaOperationError("The trim start must be earlier than the source duration.")
-                effective_trim = trim
-                aligned_start = start
-                if start and plan.video.action == StreamAction.COPY:
-                    video = plan.video.source
-                    aligned_start = self.engine._ffprobe_copy_start(
-                        sources.paths[video.input_number], video.stream_index, start)
-                    self.check_cancelled(tid)
-                    effective_trim = (aligned_start, end)
+                if sources.duration:
+                    end = min(end, sources.duration) if end is not None else sources.duration
+                effective_trim = (start, end)
                 self.execute_plan(tid, worker, sources, plan, destination, task, trim=effective_trim)
                 probe = self.verify_destination(tid, destination, plan)
-                duration = probe_duration(probe)
-                if not math.isfinite(duration) or duration <= 0:
-                    raise MediaOperationError("The trimmed file does not have a positive finite duration.")
+                self.verify_cut_duration(probe, start or 0, end)
                 self.check_cancelled(tid)
                 if task.get('subtitle_mode', 'none') != 'none' or task.get('chapter_mode', 'none') != 'none':
-                    self.engine._record_subtitle_start(tid, origin + (effective_trim[0] or 0))
-                if start and aligned_start is not None and start - aligned_start >= .05:
-                    self.manager.add_warning(tid,
-                        f'Original video trimming starts at {origin + aligned_start:.3f}s instead of {origin + start:.3f}s '
-                        'to keep audio and video synchronized at a keyframe. '
-                        'Frame-exact trimming requires video re-encoding.')
-            except (DownloadCancelled, InsufficientDiskSpace):
-                raise
-            except Exception as error:
-                # Source files are retained until publication, so a failed cut can
-                # reconstruct the full requested output without downloading again.
-                self.check_cancelled(tid)
-                log_warning("Trimming failed; preserving the full file", error,
-                            [("task", tid), ("file", destination)])
+                    self.engine._record_subtitle_start(tid, origin + (start or 0))
+            except Exception:
+                # A requested cut must never be replaced by an uncut file.
                 if os.path.exists(destination):
                     os.remove(destination)
-                self.execute_plan(tid, worker, sources, plan, destination, task)
-                self.verify_destination(tid, destination, plan)
-                self.manager.add_warning(tid, 'Trimming could not be applied; the downloaded section was saved'
-                    if sources.section_downloaded else 'Trimming could not be applied; the full file was saved')
+                self.engine._release_output_reservation(destination, tid)
+                raise
             self.manager.report_stage_progress(tid, "trimming", 1)
         self.manager.report_stage_progress(tid, "verification", 1)
         return destination
+
+    @staticmethod
+    def verify_cut_duration(probe, start, end):
+        duration = probe_duration(probe)
+        if not math.isfinite(duration) or duration <= 0:
+            raise MediaOperationError('The trimmed file does not have a positive finite duration.')
+        # Low-FPS video can round a cut by one whole frame. Audio, unknown
+        # frame rates and ordinary video retain the existing packet tolerance.
+        tolerance = max(.15, probe_video_frame_duration(probe))
+        if end is not None and abs(duration - (end - start)) > tolerance + 1e-6:
+            raise MediaOperationError('The trimmed output does not match the requested time range.')
 
     def process_ranges(self, tid, worker, url, info, task, folder, ranges):
         """Download each requested section, or reuse one full source, without cut fallback."""
@@ -205,22 +220,13 @@ class ConfiguredOutput:
                 plan = build_output_plan(subtask, sources, self.engine.available_encoders())
             for warning in plan.warnings:
                 self.manager.add_warning(tid, warning)
-            aligned = begin
-            if begin and plan.video.action == StreamAction.COPY:
-                video = plan.video.source
-                aligned = self.engine._ffprobe_copy_start(sources.paths[video.input_number], video.stream_index, begin)
-                if begin - aligned >= .05:
-                    self.manager.add_warning(tid, f'Range {index} starts at {origin + aligned:.3f}s instead of '
-                        f'{start:.3f}s to preserve copied video at a keyframe. Re-encode video for exact cuts.')
             title = safe_filename(f'{index:03d} - {start:.3f}-{end:.3f}')[:title_budget]
             destination = self.reserve_destination(tid, part_folder, title, plan)
             self.execute_plan(tid, worker, sources, plan, destination, subtask,
-                              trim=(aligned, finish), strip_chapters=True)
+                              trim=(begin, finish), strip_chapters=True)
             probe = self.verify_destination(tid, destination, plan)
-            duration = probe_duration(probe)
-            if not math.isfinite(duration) or duration <= 0:
-                raise MediaOperationError('A time range produced an empty file.')
-            parts.append(ChapterPart(destination, origin + aligned))
+            self.verify_cut_duration(probe, begin, finish)
+            parts.append(ChapterPart(destination, start))
         return ChapterBatch(tuple(parts), name, 'clips')
 
     @staticmethod

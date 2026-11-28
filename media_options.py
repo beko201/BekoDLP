@@ -1,21 +1,22 @@
 """Output profiles shared by preferences, task snapshots and the UI."""
 import re
 
-VIDEO_CODECS = {"original": "Original", "h264": "H.264", "hevc": "H.265 / HEVC",
+VIDEO_CODECS = {"original": "Keep source codec", "h264": "H.264", "hevc": "H.265 / HEVC",
                 "vp9": "VP9", "av1": "AV1"}
-AUDIO_CODECS = {"original": "Original", "aac": "AAC", "mp3": "MP3", "opus": "Opus",
+AUDIO_CODECS = {"original": "Keep source codec", "aac": "AAC", "mp3": "MP3", "opus": "Opus",
                 "flac": "FLAC", "lpcm": "LPCM", "none": "No audio"}
 CONTAINERS = {"auto": "Automatic", "mp4": "MP4", "mkv": "MKV", "webm": "WebM",
               "m4a": "M4A", "mp3": "MP3", "opus": "Ogg Opus (.opus)",
               "flac": "FLAC", "wav": "WAV"}
 VIDEO_CONTAINERS = ("auto", "mp4", "mkv", "webm")
 AUDIO_CONTAINERS = ("auto", "m4a", "mp3", "opus", "webm", "flac", "wav")
-ENCODERS = {"h264": ("libx264",), "hevc": ("libx265",), "vp9": ("libvpx-vp9",),
+ENCODERS = {"h264": ("libx264",), "hevc": ("libx265",), "vp8": ("libvpx",), "vp9": ("libvpx-vp9",),
+            "theora": ("libtheora",),
             "av1": ("libsvtav1", "libaom-av1"), "aac": ("aac",), "mp3": ("libmp3lame",),
             "opus": ("libopus",), "flac": ("flac",), "lpcm": ("pcm_s16le", "pcm_s24le")}
 OUTPUT_DEFAULTS = dict(output_mode="video", container="auto", video_codec="original",
                        audio_codec="original", audio_bit_depth="original", audio_bitrate="192k", video_quality="balanced",
-                       trim_download_mode='section')
+                       trim_download_mode='section', output_handling='processed')
 AUDIO_BIT_DEPTHS = ("original", "16", "24")
 AUTOMATIC_AUDIO_BITRATES = {"mp3": "192k", "aac": "192k", "opus": "128k"}
 AUDIO_BITRATES = ("auto", "64k", "96k", "128k", "160k", "192k", "256k", "320k")
@@ -52,6 +53,19 @@ def allowed_codecs(mode, container):
 
 
 def validate_output_options(data):
+    handling = data.get('output_handling', 'processed')
+    if handling not in ('processed', 'source'):
+        raise ValueError('Unknown output handling mode.')
+    if handling == 'source':
+        if (data.get('output_mode', 'video') != 'video' or data.get('container', 'auto') != 'auto'
+                or data.get('video_codec', 'original') != 'original'
+                or data.get('audio_codec', 'original') != 'original'
+                or data.get('audio_bit_depth', 'original') != 'original'
+                or data.get('subtitle_mode', 'none') != 'none'
+                or data.get('embed_cover', 'off') != 'off'
+                or data.get('chapter_mode', 'none') != 'none'
+                or any(str(data.get(key, '')).strip() for key in ('trim_start', 'trim_end', 'trim_ranges'))):
+            raise ValueError('Source file mode requires video with source codecs, automatic container, and no trimming, subtitles, cover or chapter processing.')
     if data.get('trim_download_mode', 'full') not in ('section', 'full'):
         raise ValueError('Unknown trim download mode.')
     mode = data.get("output_mode", "video")

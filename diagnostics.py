@@ -127,7 +127,7 @@ def build_diagnostic_report(details='', tasks=()):
     if tasks:
         sections.append('\nTasks (up to 100)')
         fields = ('id', 'title', 'status', 'url', 'attempt', '_log_stage',
-                  'output_mode', 'container', 'video_codec', 'audio_codec')
+                  'output_mode', 'output_handling', 'container', 'video_codec', 'audio_codec')
         for task in tasks[:100]:
             sections.append(_report_text('\n'.join(f'{key}: {task[key]}' for key in fields if key in task),
                                          output_folders))

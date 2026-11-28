@@ -92,6 +92,15 @@ class MediaTransfers:
         if tid is not None:
             self.operations._wait_for_download_resume(tid, stop_event=stop_event)
         info, generation = media_info.snapshot(format_id) if media_info else (None, None)
+        source_file = tid is not None and self.manager.get_task(tid).get('output_handling') == 'source'
+        def check_source_file(metadata):
+            if source_file:
+                from source_formats import source_file_available, SOURCE_FILE_UNAVAILABLE
+                formats = (metadata or {}).get('formats') or []
+                if (not metadata or metadata.get('is_live') or len(formats) != 1
+                        or not source_file_available(formats[0])):
+                    raise MediaOperationError(SOURCE_FILE_UNAVAILABLE)
+        check_source_file(info)
         if info is None:
             if tid is not None and self.manager.get_task(tid).get('source_selection', 'auto') == 'manual':
                 raise MediaOperationError('The selected source format is unavailable. Inspect the source formats again.')
@@ -111,6 +120,7 @@ class MediaTransfers:
                 self.operations._wait_for_download_resume(tid, stop_event=stop_event)
             media_info.refresh(generation, cancel_event, stop_event)
             refreshed, _ = media_info.snapshot(format_id)
+            check_source_file(refreshed)
             if refreshed is None:
                 raise MediaOperationError("The selected format was not found in refreshed video metadata") from error
             _check_cancelled(cancel_event)
@@ -153,6 +163,8 @@ class MediaTransfers:
             'fragment_retries': 5,
             'noprogress': True,
         }
+        if self.manager.get_task(tid).get('output_handling') == 'source':
+            ydl_opts['fixup'] = 'never'
         if self.manager.get_task(tid).get('source_selection', 'auto') == 'manual':
             # "all" keeps formats with unknown codecs too; the exact-ID filter
             # and the one-format metadata snapshot still select a single source.

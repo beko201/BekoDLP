@@ -199,7 +199,7 @@ class MediaConversion:
     def _read_media_probe(self, path, executable):
         out = run_cmd_capture([
             executable, "-v", "error", "-show_entries",
-            "format=format_name,duration,start_time:format_tags=major_brand:stream=index,codec_type,codec_name,sample_rate,channels,sample_fmt,bits_per_sample,bits_per_raw_sample,width,height:stream_disposition=attached_pic:stream_tags=filename,mimetype:chapter=id,start_time,end_time:chapter_tags=title",
+            "format=format_name,duration,start_time:format_tags=major_brand:stream=index,codec_type,codec_name,sample_rate,channels,sample_fmt,bits_per_sample,bits_per_raw_sample,width,height,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic:stream_tags=filename,mimetype:chapter=id,start_time,end_time:chapter_tags=title",
             "-of", "json", path,
         ], timeout=15, on_start=self.operations._register_process, on_finish=self.operations._unregister_process)
         info = json.loads(out)

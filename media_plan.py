@@ -108,6 +108,10 @@ def _video_args(encoder, quality):
     index = ("high", "balanced", "small").index(quality)
     if encoder in ("libx264", "libx265"):
         return ("-crf", str((18, 23, 28)[index]), "-preset", "medium")
+    if encoder == 'libtheora':
+        return ('-q:v', str((8, 6, 4)[index]))
+    if encoder == 'libvpx':
+        return ('-crf', str((4, 10, 16)[index]), '-b:v', '0', '-deadline', 'good', '-cpu-used', '2')
     if encoder == "libvpx-vp9":
         return ("-crf", str((24, 32, 40)[index]), "-b:v", "0", "-deadline", "good", "-cpu-used", "2")
     if encoder == "libsvtav1":
@@ -134,7 +138,9 @@ def retry_output_plan(task, plan, encoders=None):
 def _stream_plan(source, target, task, encoders, depth=None):
     if not target:
         return StreamPlan(source, StreamAction.DROP, None)
-    convert = target != source.codec or (depth is not None and depth != source.bit_depth)
+    exact_video_cut = (source.kind == 'video'
+                       and any(task.get(key) for key in ('trim_start', 'trim_end', 'trim_ranges')))
+    convert = target != source.codec or (depth is not None and depth != source.bit_depth) or exact_video_cut
     if not convert:
         return StreamPlan(source, StreamAction.COPY, target, expected_bit_depth=depth)
     encoder = None
@@ -213,7 +219,11 @@ def build_output_plan(task, sources, available_encoders=None):
                             else {8: "pcm_u8", 16: "pcm_s16le", 24: "pcm_s24le", 32: "pcm_s32le"}.get(depth))
             if target_audio is None:
                 raise MediaOperationError("Cannot preserve this source bit depth as LPCM. Choose 16-bit or 24-bit.")
-    preserve = (audio_only and task["container"] == "auto" and want_audio == "original"
+    # Cutting remuxes the audio even when the codec is copied. The new container
+    # may legitimately change its brand; only an untouched file keeps that identity.
+    audio_cut = (any(task.get(key) for key in ('trim_start', 'trim_end', 'trim_ranges'))
+                 or task.get('chapter_mode') == 'split')
+    preserve = (audio_only and not audio_cut and task["container"] == "auto" and want_audio == "original"
                 and len(sources.paths) == 1 and len(sources.streams) == 1 and not video)
     if preserve:
         extension = sources.paths[0].suffix[1:]

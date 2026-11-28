@@ -1,6 +1,7 @@
 """Explicit source choices, independent of output codecs and containers."""
 import math
 import re
+from urllib.parse import urlsplit
 
 from errors import MediaOperationError
 
@@ -37,6 +38,28 @@ def downloadable(fmt):
             media)
 
 
+SOURCE_FILE_UNAVAILABLE = 'No combined video and audio source file is available. Turn off source file mode to merge separate streams.'
+SOURCE_FILE_HELP = (
+    'This task was added with Download source file unchanged enabled. '
+    'No eligible single file containing both video and audio was found within the selected resolution limit. '
+    'Turn off that option and add the link as a new task for normal downloading. '
+    'Changing the current settings does not change options saved in existing tasks.')
+
+
+def source_file_error_guidance(message):
+    return SOURCE_FILE_HELP if SOURCE_FILE_UNAVAILABLE in str(message) else ''
+
+
+def source_file_available(fmt):
+    """Only a complete HTTP media file can be preserved byte for byte."""
+    return (downloadable(fmt)
+            and all(fmt.get(key) not in (None, '', 'none') for key in ('vcodec', 'acodec'))
+            and (fmt.get('protocol') or urlsplit(fmt['url']).scheme) in ('http', 'https')
+            and not fmt.get('fragments') and not fmt.get('is_live')
+            and not fmt.get('manifest_url')
+            and bool(re.fullmatch(r'[A-Za-z0-9]{1,12}', fmt.get('ext') or '')))
+
+
 def selected_sources(info, task):
     """Return exact streams, or fail instead of silently choosing a replacement."""
     validate_source_options(task)
@@ -56,6 +79,10 @@ def selected_sources(info, task):
             raise MediaOperationError('The selected source does not contain audio.')
         return (audio,)
     video = find(task['source_video_id'])
+    if task.get('output_handling') == 'source':
+        if info._media_info.info.get('is_live') or task.get('source_audio_id') or not source_file_available(details(video)):
+            raise MediaOperationError(SOURCE_FILE_UNAVAILABLE)
+        return (video,)
     if details(video).get('vcodec') == 'none':
         raise MediaOperationError('The selected source does not contain video.')
     audio_id = task.get('source_audio_id', '')

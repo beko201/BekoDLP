@@ -8,6 +8,7 @@ from task_state import TaskState
 from errors import MediaOperationError
 from download_support import _network_options
 from file_utils import safe_filesize
+from media_options import canonical_codec
 from time_utils import validate_trim_range
 
 
@@ -43,6 +44,8 @@ def download_section(preparer, tid, worker, url, info, selection, task, folder):
     engine = preparer.engine
     start, end = validate_trim_range(task.get('trim_start', ''), task.get('trim_end', ''))
     start = start or 0
+    if any(canonical_codec(getattr(stream, 'video_codec', None)) == 'theora' for stream in selection):
+        raise MediaOperationError('Theora section downloads cannot preserve accurate timing. Select full download and trim.')
     if task.get('download_rate'):
         raise MediaOperationError('Section downloads cannot enforce the speed limit. Remove the limit or select full download and trim.')
     if task.get('proxy_mode') == 'custom' and task.get('proxy_url', '').lower().startswith('socks'):

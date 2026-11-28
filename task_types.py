@@ -75,6 +75,7 @@ class TaskOptions:
     embed_cover: str = 'off'
     chapter_mode: str = 'none'
     trim_ranges: str = ''
+    output_handling: str = 'processed'
 
     def __post_init__(self):
         normalized = normalize_output(asdict(self))

@@ -7,7 +7,7 @@ from task_runtime import TaskRuntime
 from component_ports import TaskOperations
 from queue_store import task_state
 from task_state import (TaskState, state_of, legacy_status_state, STOPPED_STATES,
-                        PENDING_STATES, CLEARABLE_STATES)
+                        PENDING_STATES, CLEARABLE_STATES, TERMINAL_STATES)
 from time_utils import format_eta
 from file_utils import format_mb
 from app_logging import log_error, log_warning, unexpected_traceback
@@ -60,6 +60,8 @@ class TaskProgress:
             actions = (state not in STOPPED_STATES, failed, retryable,
                        state == TaskState.COMPLETED and bool(task.get("output_path")), clearable)
             progress = float(task.get("progress", 0))
+            if state in TERMINAL_STATES:
+                progress = 100.0  # Queue processing is finished, regardless of download outcome.
             current = (state in PENDING_STATES, failed, retryable, clearable,
                        progress if math.isfinite(progress) else 0, actions)
         if previous == current:
