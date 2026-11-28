@@ -54,6 +54,12 @@ function Set-ControlValue([string]$Name, [string]$Value) {
         $control.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Value)
     }
 }
+function Select-SettingsSection([string]$English, [string]$Turkish) {
+    $name = if ($data.language -eq 'tr') { $Turkish } else { $English }
+    $control = Find-Control $name
+    if (-not $control) { throw "Missing settings section: $name" }
+    $control.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+}
 
 try {
     @{ name = $applicationWindow.Current.Name; type = $applicationWindow.Current.ControlType.ProgrammaticName; pid = $candidate.Id; handle = $applicationHandle.ToInt64() } |
@@ -84,14 +90,16 @@ try {
         }
         $values | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath $data.report -Encoding UTF8
     } else {
-        if ($data.trim -or $data.expect_cookie_file -or $data.expect_subtitles) {
+        if ($data.trim -or $data.expect_cookie_file -or $data.expect_subtitles -or $data.expect_sources) {
             Invoke-Control $advancedLabel
         }
         if ($data.trim) {
+            Select-SettingsSection 'Trim' 'Kesit'
             Set-ControlValue $trimStart $(if ($data.trim_start) { $data.trim_start } else { '0.5' })
             Set-ControlValue $trimEnd $(if ($data.trim_end) { $data.trim_end } else { '2.5' })
         }
         if ($data.expect_cookie_file) {
+            Select-SettingsSection 'Connection' 'Bağlantı'
             $cookieName = if ($data.language -eq 'tr') { 'Çerez dosyası' } else { 'Cookie file' }
             $cookieControl = Find-Control $cookieName
             if (-not $cookieControl) { throw 'Cookie file control is missing.' }
@@ -99,6 +107,7 @@ try {
             if ($actual -ne $data.cookie_file) { throw 'Cookie file preference was not restored in the UI.' }
         }
         if ($data.expect_subtitles) {
+            Select-SettingsSection 'Extras' 'Ekler'
             $name = if ($data.language -eq 'tr') { 'Altyazı dilleri' } else { 'Subtitle languages' }
             $nameCondition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $name)
             $typeCondition = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
@@ -144,6 +153,7 @@ try {
             if (-not (Find-Control $countLabel)) { throw 'Playlist range did not select only position 2.' }
             $queueButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         } elseif ($data.expect_sources) {
+            Select-SettingsSection 'Format' 'Biçim'
             $sourceLabel = if ($data.language -eq 'tr') { 'Kaynak formatları…' } else { 'Source formats…' }
             $dialogLabel = if ($data.language -eq 'tr') { 'Kaynak formatları' } else { 'Source formats' }
             $queueLabel = if ($data.language -eq 'tr') { 'Seçili formatları kuyruğa ekle' } else { 'Queue selected formats' }

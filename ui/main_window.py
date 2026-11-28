@@ -11,9 +11,11 @@ from PySide6.QtWidgets import QFileDialog, QMainWindow, QMessageBox, QStyle
 
 from media_options import validate_output_options
 from cookie_options import validate_cookie_options, cookie_error_guidance
+from source_formats import source_file_error_guidance
 from subtitle_options import validate_subtitle_options
 from network_options import validate_network_options
 from naming_templates import validate_naming_options
+from range_options import parse_ranges
 from ui.i18n import register, set_language, tr
 from ui.task_controller import TaskController
 from ui.file_actions import open_folder
@@ -179,6 +181,13 @@ class MainWindow(QMainWindow):
     def _schedule_preferences(self):
         values = self.output_controls.values()
         try:
+            parse_ranges(values['trim_ranges'])
+        except ValueError:
+            # Keep incomplete edits in the form, not in the save batch. Omitting
+            # this field retains its last valid pending or stored value while
+            # unrelated preferences can still be saved.
+            values.pop('trim_ranges')
+        try:
             validate_output_options(values)
             validate_cookie_options(values)
             validate_subtitle_options(values)
@@ -290,7 +299,12 @@ class MainWindow(QMainWindow):
 
     def _update_summary(self, total, pending, progress):
         self.global_progress.setValue(progress)
-        self.task_count_label.setText(tr('{total} task(s) • {pending} queued', total=total, pending=pending))
+        failed = self.controller.manager.summary().failed
+        if failed:
+            self.task_count_label.setText(tr('{total} task(s) • {pending} queued • {failed} failed',
+                                            total=total, pending=pending, failed=failed))
+        else:
+            self.task_count_label.setText(tr('{total} task(s) • {pending} queued', total=total, pending=pending))
 
     def _activate_task(self, index):
         return self.task_actions._activate_task(index)
@@ -355,7 +369,8 @@ class MainWindow(QMainWindow):
         if self._message_boxes and not (self._preferences_closed and title == "Preferences warning"):
             self._pending_messages.append((kind, title, text, details))
             return
-        text = cookie_error_guidance(details) or cookie_error_guidance(text) or text
+        text = (cookie_error_guidance(details) or cookie_error_guidance(text)
+                or source_file_error_guidance(details) or source_file_error_guidance(text) or text)
         box = QMessageBox(self)
         box.setProperty('_message_key', title)
         box.setIcon({"critical": QMessageBox.Icon.Critical, "warning": QMessageBox.Icon.Warning,

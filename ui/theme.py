@@ -45,6 +45,12 @@ def apply_theme(app):
         QMenuBar::item:selected, QMenu::item:selected { background: #356bc4; }
         QLabel#mutedLabel { color: #aab5c6; }
         QLabel#headingLabel { font-size: 20pt; font-weight: bold; }
+        QLabel#versionBadge { color: #a8c4ed; background: #303846; border-radius: 4px; padding: 3px 7px; }
+        QTabBar::tab { color: #aab5c6; padding: 8px 16px; border-bottom: 2px solid #364050; }
+        QTabBar::tab:selected { color: #eef1f6; background: #303846; border-bottom-color: #82acf0; }
+        QTabBar::tab:hover { background: #303846; }
+        QTabBar::tab:focus { border-top: 1px solid #82acf0; }
+        QWidget#settingsPage { background: #242a34; border-radius: 4px; }
         QTableView { border: 1px solid #364050; gridline-color: #303846; }
         QHeaderView::section { padding: 8px; font-weight: bold; }
         QProgressBar { min-height: 16px; text-align: center; }

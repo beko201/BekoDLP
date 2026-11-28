@@ -12,9 +12,52 @@ from shiboken6 import isValid
 from settings import SCHEMA_VERSION, _read_document
 from ui.help_texts import FIELD_HELP
 from cookie_options import BROWSER_COOKIE_COPY_HELP
+from source_formats import SOURCE_FILE_HELP
 
 
 TR = {
+    'Trim': 'Kesit',
+    'Extras': 'Ekler',
+    'Connection': 'Bağlantı',
+    'Performance': 'Performans',
+    'Single time range': 'Tek kesit',
+    'Advanced settings sections': 'Gelişmiş ayar bölümleri',
+    'Video and audio downloader': 'Video ve ses indirici',
+    'Save to': 'Kayıt yeri',
+    'Keep source codecs': 'Kaynak codec’leri koru',
+    SOURCE_FILE_HELP:
+        'Bu görev, Kaynak dosyayı aynen indir seçeneği açıkken eklendi. '
+        'Seçilen çözünürlük sınırında video ve sesi birlikte içeren, aynen indirilebilir bir dosya bulunamadı. '
+        'Normal indirme için bu seçeneği kapatıp bağlantıyı yeni görev olarak ekleyin. '
+        'Şu anki ayarları değiştirmek, mevcut görevlerde kaydedilmiş seçenekleri değiştirmez.',
+    '{total} task(s) • {pending} queued • {failed} failed': '{total} görev • {pending} kuyrukta • {failed} başarısız',
+    'Queue processing progress. Failed and cancelled tasks count as finished. Check task statuses for download results.':
+        'Kuyruğun işlenme ilerlemesidir. Başarısız ve iptal edilen görevler de bitmiş sayılır. İndirme sonucunu görev durumundan kontrol edin.',
+    'Keep source codec': 'Kaynak codec’i koru',
+    'Keyframe cut': 'Anahtar kareye göre kesim',
+    'Exact cut (re-encode)': 'Kesin kesim (yeniden kodlama)',
+    'Timed video cuts are always re-encoded for precise boundaries, including when keeping the source codec.':
+        'Video kesitleri, kaynak codec’i korunsa bile başlangıç ve bitişin doğru olması için yeniden kodlanır.',
+    'Timed video cuts are re-encoded for precise boundaries. Keep source codec preserves the codec, not the compressed frames during trimming.':
+        'Video kesitleri başlangıç ve bitişin doğru olması için yeniden kodlanır. Kaynak codec’i koru seçimi, kırpma sırasında sıkıştırılmış kareleri aynen kopyalamaz; codec’i korur.',
+    'The trimmed output does not match the requested time range.':
+        'Kırpılan çıktı istenen zaman aralığıyla eşleşmiyor.',
+    'Used when video is re-encoded. An explicit video codec also re-encodes timed cuts, even when the source codec matches.':
+        'Video yeniden kodlanırken kullanılır. Video codec’i açıkça seçildiğinde, kaynak codec’i eşleşse bile zamanlı kesitler yeniden kodlanır.',
+    'Matching codecs are copied except for exact video cuts. Quality and bitrate apply when re-encoding is needed (slower, potentially lossy).':
+        'Kesin video kesimleri dışında eşleşen codec’ler kopyalanır. Kalite ve bit hızı yeniden kodlama gerektiğinde uygulanır (daha yavaş, kayıplı olabilir).',
+    'Download source file unchanged': 'Kaynak dosyayı aynen indir',
+    'Requires a single HTTP file containing both video and audio. Keeps the source container and bytes; separate streams, live streams and processing options are unavailable.':
+        'Video ve sesin birlikte bulunduğu tek bir HTTP dosyası gerektirir. Kaynak kapsayıcı ve dosya içeriği korunur; ayrı akışlar, canlı yayınlar ve ek işleme seçenekleri kullanılamaz.',
+    'Only a combined source file is downloaded. Its container and bytes are preserved without merging or re-encoding. If no suitable file exists, the task stops.':
+        'Yalnızca video ve sesi birlikte içeren kaynak dosya indirilir. Birleştirme veya yeniden kodlama yapılmadan kapsayıcısı ve dosya içeriği korunur. Uygun dosya yoksa görev durur.',
+    'Source file mode requires video with source codecs, automatic container, and no trimming, subtitles, cover or chapter processing.':
+        'Kaynak dosya modu için video, kaynak codec’leri ve otomatik kapsayıcı seçilmeli; kırpma, altyazı, kapak ve bölüm işleme kapalı olmalıdır.',
+    'No combined video and audio source file is available. Turn off source file mode to merge separate streams.':
+        'Video ve sesi birlikte içeren kaynak dosya bulunamadı. Ayrı akışları birleştirmek için kaynak dosya modunu kapatın.',
+    'The downloaded source file must contain both video and audio.':
+        'İndirilen kaynak dosya hem video hem ses içermelidir.',
+    'Unknown output handling mode.': 'Bilinmeyen çıktı işleme modu.',
     BROWSER_COOKIE_COPY_HELP:
         'Tarayıcının çerez veritabanı okunamadı. Tarayıcıyı arka plan işlemleri dahil tamamen kapatıp '
         'yeniden deneyin. Sorun sürerse Çerez dosyası seçeneğini kullanarak Netscape biçiminde '
@@ -223,7 +266,7 @@ TR = {
     'Container': 'Kapsayıcı', 'Video codec': 'Video codec’i', 'Audio codec': 'Ses codec’i',
     'Conversion quality': 'Dönüştürme kalitesi', 'Conversion bitrate': 'Dönüştürme bit hızı',
     'High quality': 'Yüksek kalite', 'Balanced': 'Dengeli', 'Smaller file': 'Daha küçük dosya',
-    'Automatic': 'Otomatik', 'Automatic container': 'Otomatik kapsayıcı', 'Original': 'Orijinal',
+    'Automatic': 'Otomatik', 'Original': 'Orijinal',
     'No audio': 'Ses yok', 'Bit depth': 'Bit derinliği', 'WAV (LPCM)': 'WAV (LPCM)',
     '16-bit': '16 bit', '24-bit': '24 bit', 'Custom (advanced)': 'Özel (gelişmiş)',
     'Parallel downloads': 'Eş zamanlı indirmeler', 'Parallel video conversions': 'Eş zamanlı video dönüşümleri',
@@ -339,7 +382,7 @@ TR = {
     'Lossless output does not restore quality lost in the source. Original preserves known bit depth; otherwise 24-bit is used.': 'Kayıpsız çıktı, kaynakta kaybolmuş kaliteyi geri getirmez. Orijinal, bilinen bit derinliğini korur; bilinmiyorsa 24 bit kullanılır.',
     'Matching codecs are copied. Quality and bitrate apply only when conversion is needed (slower, potentially lossy).': 'Eşleşen codec’ler kopyalanır. Kalite ve bit hızı yalnızca dönüştürme gerektiğinde uygulanır (daha yavaş ve kayıplı olabilir).',
     'Original streams are copied. An incompatible container requires another container or explicit codec conversion.': 'Orijinal akışlar kopyalanır. Kapsayıcı uyumsuzsa başka bir kapsayıcı veya codec dönüşümü seçin.',
-    '{choices} reset to Original to match the selected output profile. ': '{choices}, çıktı profiline uyması için Orijinal olarak sıfırlandı. ',
+    '{choices} reset to Keep source codec to match the selected output profile. ': '{choices}, çıktı profiline uyması için Kaynak codec’i koru olarak sıfırlandı. ',
     'No encoder is available in this FFmpeg installation.': 'Bu FFmpeg kurulumunda uygun kodlayıcı yok.',
     'Not supported by the selected output profile.': 'Seçilen çıktı profili desteklemiyor.',
     'Invalid resolution limit.': 'Geçersiz çözünürlük sınırı.', 'Unknown output mode.': 'Bilinmeyen çıktı modu.',

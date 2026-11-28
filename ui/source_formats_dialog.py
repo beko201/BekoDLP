@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
 from cookie_options import cookie_kwargs, cookie_error_guidance
 from network_options import network_kwargs
 from download_engine import fetch_ytinfo_with_retry
-from source_formats import downloadable, format_size, selected_sources
+from source_formats import downloadable, format_size, selected_sources, source_file_available, SOURCE_FILE_UNAVAILABLE
 from ui.i18n import register, tr
 from errors import DownloadCancelled
 from app_logging import log_warning
@@ -187,7 +187,9 @@ class SourceFormatsDialog(QDialog):
                 'Available' if downloadable(fmt) else 'Unavailable'))
             for column, value in enumerate(values):
                 self.table.setItem(index, column, QTableWidgetItem(str(value) if value not in (None, '') else '—'))
-            if downloadable(fmt) and kind(fmt) in ('Video only', 'Video + audio', 'Unknown streams'):
+            eligible = (source_file_available(fmt) if self.options.output_handling == 'source' else
+                        downloadable(fmt) and kind(fmt) in ('Video only', 'Video + audio', 'Unknown streams'))
+            if eligible:
                 self.video_combo.addItem(describe(fmt), fmt['format_id'])
         self.video_combo.blockSignals(False)
         self.video_combo.setEnabled(self.options.output_mode == 'video')
@@ -229,6 +231,9 @@ class SourceFormatsDialog(QDialog):
     def _validate(self, *_):
         self.add_button.setEnabled(False)
         if self.info is None:
+            return
+        if self.options.output_handling == 'source' and not self.video_combo.count():
+            self.status.setText(tr(SOURCE_FILE_UNAVAILABLE))
             return
         try:
             selected_sources(self.info, asdict(self.chosen_options()))

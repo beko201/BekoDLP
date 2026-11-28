@@ -1,22 +1,14 @@
 """Independent codec/container controls with explicit compatibility feedback."""
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
-from PySide6.QtWidgets import (QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QLayout, QLineEdit, QSizePolicy, QSpinBox, QToolButton, QWidget)
+from PySide6.QtWidgets import QGroupBox, QHBoxLayout, QLayout, QSizePolicy, QWidget
 
-from media_options import (AUDIO_BITRATES, AUTOMATIC_AUDIO_BITRATES, AUDIO_CODECS, AUDIO_CONTAINERS, CONTAINERS,
-                           ENCODERS, VIDEO_CODECS, VIDEO_CONTAINERS, allowed_codecs, validate_output_options)
-from settings import (DEFAULTS, MAX_WORKERS, MAX_VIDEO_WORKERS, MAX_FFMPEG_THREADS,
-                      MAX_FRAGMENT_DOWNLOADS, MAX_NETWORK_CONNECTIONS, QUALITIES)
+from media_options import (AUTOMATIC_AUDIO_BITRATES, AUDIO_CONTAINERS, CONTAINERS,
+                           ENCODERS, VIDEO_CONTAINERS, allowed_codecs, validate_output_options)
+from settings import DEFAULTS
 from ui.i18n import register, tr, translate_combo
-from ui.field_help import FieldHelpButton, FieldLabel
-from ui.cookie_controls import CookieControls
-from ui.subtitle_controls import SubtitleControls
-from ui.naming_controls import NamingControls
-from ui.cover_controls import CoverControls
-from ui.chapter_controls import ChapterControls
-from ui.range_controls import RangeControls
-from ui.network_controls import NetworkControls
+from ui.field_help import FieldHelpButton
 from ui.profile_controls import ProfileControls
+from ui.output_layout import build_output_widgets
 
 QUICK_AUDIO_CONTAINERS = {'original': 'auto', 'mp3': 'mp3', 'aac': 'm4a',
                           'opus': 'opus', 'flac': 'flac', 'lpcm': 'wav'}
@@ -30,167 +22,18 @@ class OutputControls(QGroupBox):
         self.encoders = None
         self.help_buttons = {}
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
-        grid = QGridLayout(self)
-        grid.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
-        for column in range(3):
-            grid.setColumnStretch(column, 1)
-        self.advanced_toggle = QToolButton(self)
-        self.advanced_toggle.setText('Advanced options')
-        self.advanced_toggle.setCheckable(True)
-        self.advanced_toggle.setArrowType(Qt.ArrowType.RightArrow)
-        self.advanced_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.advanced_toggle.setAccessibleName('Advanced options')
-        self.advanced_toggle.setToolTip('Codecs, conversion, trimming and download limits')
-        self.advanced_widget = QWidget(self)
-        advanced_grid = QGridLayout(self.advanced_widget)
-        advanced_grid.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
-        advanced_grid.setContentsMargins(0, 8, 0, 0)
-        for column in range(5):
-            advanced_grid.setColumnStretch(column, 1)
-        self.advanced_widget.hide()
+        self.field_headers = {}
+        build_output_widgets(self, QUICK_AUDIO_CONTAINERS)
         self.advanced_toggle.toggled.connect(self._toggle_advanced)
-        self.format_combo = QComboBox(self)
-        for label, data in (("Video", "MP4"), ("Audio", "MP3")):
-            self.format_combo.addItem(label, data)
-        self.quality_combo = QComboBox(self)
-        self.quality_combo.addItems(QUALITIES)
-        self.quality_combo.setCurrentText(DEFAULTS["quality"])
-        self.audio_format_combo = QComboBox(self)
-        self.audio_format_combo.setAccessibleName('Audio format')
-        for codec in QUICK_AUDIO_CONTAINERS:
-            self.audio_format_combo.addItem('WAV (LPCM)' if codec == 'lpcm' else AUDIO_CODECS[codec], codec)
-        self.audio_format_combo.setToolTip('Choose an audio output format; codec and container are set together.')
-        self.container_combo = QComboBox(self)
-        self.codec_combo = QComboBox(self)
-        for value, label in VIDEO_CODECS.items():
-            self.codec_combo.addItem(label, value)
-        self.audio_codec_combo = QComboBox(self)
-        for value, label in AUDIO_CODECS.items():
-            self.audio_codec_combo.addItem(label, value)
-        self.video_quality_combo = QComboBox(self)
-        for label, value in (("High quality", "high"), ("Balanced", "balanced"), ("Smaller file", "small")):
-            self.video_quality_combo.addItem(label, value)
-        self.video_quality_combo.setCurrentIndex(1)
-        self.bitrate_combo = QComboBox(self)
-        for value in AUDIO_BITRATES:
-            self.bitrate_combo.addItem('Automatic' if value == 'auto' else value, value)
-        self.bitrate_combo.setCurrentText(DEFAULTS["audio_bitrate"])
-        self.bit_depth_combo = QComboBox(self)
-        for label, value in (("Original", "original"), ("16-bit", "16"), ("24-bit", "24")):
-            self.bit_depth_combo.addItem(label, value)
-        self.bit_depth_combo.setToolTip("FLAC/LPCM only. Original keeps known source precision; unavailable precision uses 24-bit. Increasing depth does not restore lost quality.")
-        self.workers_spin = QSpinBox(self)
-        self.workers_spin.setRange(1, MAX_WORKERS)
-        self.workers_spin.setValue(DEFAULTS["workers"])
-        self.video_workers_spin = QSpinBox(self)
-        self.video_workers_spin.setRange(1, MAX_VIDEO_WORKERS)
-        self.video_workers_spin.setValue(DEFAULTS["video_workers"])
-        self.video_workers_spin.setToolTip("Maximum videos encoded at once, within the parallel task limit. Active conversions finish when this limit is reduced.")
-        self.ffmpeg_threads_spin = QSpinBox(self)
-        self.ffmpeg_threads_spin.setRange(0, MAX_FFMPEG_THREADS)
-        self.ffmpeg_threads_spin.setSpecialValueText("Automatic")
-        self.ffmpeg_threads_spin.setToolTip("Threads per FFmpeg codec/filter pool. Automatic shares available CPU capacity across video conversions, up to 8 threads per pool. Running processes keep their current budget.")
-        self.fragment_downloads_spin = QSpinBox(self)
-        self.fragment_downloads_spin.setRange(1, MAX_FRAGMENT_DOWNLOADS)
-        self.fragment_downloads_spin.setValue(DEFAULTS["fragment_downloads"])
-        self.fragment_downloads_spin.setToolTip("Maximum parallel fragments for native DASH/HLS downloads. The shared media budget can lower this number. Applies to new download sessions.")
-        self.network_connections_spin = QSpinBox(self)
-        self.network_connections_spin.setRange(2, MAX_NETWORK_CONNECTIONS)
-        self.network_connections_spin.setValue(DEFAULTS["network_connections"])
-        self.network_connections_spin.setToolTip("Shared media-download capacity, including fragment workers and request overhead. Metadata and previews have separate limits. Existing downloads finish when the budget is reduced.")
-        for column, (text, widget) in enumerate((("Mode", self.format_combo),
-                                                 ("Resolution limit", self.quality_combo))):
-            label = FieldLabel(text, self)
-            if widget is self.quality_combo:
-                self.selection_label = label
-            label.setBuddy(widget)
-            grid.addWidget(self._field_header(text, label, widget), 1, column)
-            grid.addWidget(widget, 2, column)
-        grid.addWidget(self.audio_format_combo, 2, 1)
-        grid.addWidget(self.advanced_toggle, 2, 2, Qt.AlignmentFlag.AlignRight)
-        self.summary_label = QLabel(self)
-        self.summary_label.setObjectName('mutedLabel')
-        self.summary_label.setWordWrap(True)
-        grid.addWidget(self.summary_label, 3, 0, 1, 3)
-        grid.addWidget(self.advanced_widget, 4, 0, 1, 3)
-        widgets = (("Container", self.container_combo), ("Video codec", self.codec_combo),
-                   ("Audio codec", self.audio_codec_combo), ("Conversion quality", self.video_quality_combo),
-                   ("Conversion bitrate", self.bitrate_combo),
-                   ("Parallel downloads", self.workers_spin),
-                   ("Parallel video conversions", self.video_workers_spin),
-                   ("FFmpeg threads", self.ffmpeg_threads_spin))
-        self.bitrate_combo.setToolTip("Automatic uses 192k for MP3/AAC or 128k for Opus when conversion is needed. "
-                                      "Matching codecs are copied and keep the source bitrate.")
-        self.video_quality_combo.setToolTip("Used only when video is converted. Matching codecs are copied without quality changes.")
-        for index, (text, widget) in enumerate(widgets):
-            row, column = divmod(index, 5)
-            label = FieldLabel(text, self)
-            label.setBuddy(widget)
-            advanced_grid.addWidget(self._field_header(text, label, widget), row * 2, column)
-            advanced_grid.addWidget(widget, row * 2 + 1, column)
-        self.trim_start_edit = QLineEdit(self)
-        self.trim_end_edit = QLineEdit(self)
-        trim = QWidget(self)
-        trim_layout = QHBoxLayout(trim)
-        trim_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
-        trim_layout.setContentsMargins(0, 0, 0, 0)
-        for text, widget, example in (("Trim start", self.trim_start_edit, "Start: 1:30"),
-                                      ("Trim end", self.trim_end_edit, "End: 2:45")):
-            widget.setPlaceholderText(example)
-            widget.setAccessibleName(text)
-            widget.setToolTip(text + " (e.g. 1:30). Leave blank for the full range.")
-            trim_layout.addWidget(widget)
-        trim_label = FieldLabel('Trim start / end', self)
-        advanced_grid.addWidget(self._field_header('Trim start / end', trim_label, trim), 2, 3, 1, 2)
-        advanced_grid.addWidget(trim, 3, 3, 1, 2)
-        for column, (text, widget) in enumerate((("Parallel fragments", self.fragment_downloads_spin),
-                                                ("Media download budget", self.network_connections_spin))):
-            label = FieldLabel(text, self)
-            label.setBuddy(widget)
-            advanced_grid.addWidget(self._field_header(text, label, widget), 4, column)
-            advanced_grid.addWidget(widget, 5, column)
-        self.trim_download_combo = QComboBox(self)
-        self.trim_download_combo.setAccessibleName('Trim download mode')
-        self.trim_download_combo.addItem('Download selected section only', 'section')
-        self.trim_download_combo.addItem('Download full source and trim', 'full')
-        self.trim_download_combo.setToolTip('Section mode never falls back to a full download. FFmpeg section downloads do not support SOCKS proxies or speed limits.')
-        advanced_grid.addWidget(QLabel('Trim download mode', self), 4, 3, 1, 2)
-        advanced_grid.addWidget(self.trim_download_combo, 5, 3, 1, 2)
-        self.trim_download_combo.currentIndexChanged.connect(self.refresh)
-        self.bit_depth_label = FieldLabel('Bit depth', self)
-        self.bit_depth_label.setBuddy(self.bit_depth_combo)
-        self.bit_depth_header = self._field_header('Bit depth', self.bit_depth_label, self.bit_depth_combo)
-        advanced_grid.addWidget(self.bit_depth_header, 4, 2)
-        advanced_grid.addWidget(self.bit_depth_combo, 5, 2)
-        self.hint = QLabel(self)
-        self.hint.setWordWrap(True)
-        self.hint.setObjectName("mutedLabel")
-        advanced_grid.addWidget(self.hint, 13, 0, 1, 5)
-        self.cover = CoverControls(self.advanced_widget)
-        advanced_grid.addWidget(self.cover, 6, 0, 1, 5)
-        self.cover.changed.connect(self.changed.emit)
-        self.cookies = CookieControls(self.advanced_widget)
-        advanced_grid.addWidget(self.cookies, 7, 0, 1, 5)
-        self.cookies.changed.connect(self.changed.emit)
-        self.cookies.changed.connect(self._refresh_summary)
-        self.subtitles = SubtitleControls(self.advanced_widget)
-        advanced_grid.addWidget(self.subtitles, 8, 0, 1, 5)
-        self.subtitles.changed.connect(self.changed.emit)
-        self.subtitles.changed.connect(self._refresh_summary)
-        self.network = NetworkControls(self.advanced_widget)
-        advanced_grid.addWidget(self.network, 9, 0, 1, 5)
-        self.network.changed.connect(self.changed.emit)
-        self.naming = NamingControls(self.advanced_widget)
-        advanced_grid.addWidget(self.naming, 10, 0, 1, 5)
-        self.naming.changed.connect(self.changed.emit)
-        self.chapters = ChapterControls(self.advanced_widget)
-        advanced_grid.addWidget(self.chapters, 11, 0, 1, 5)
-        self.chapters.changed.connect(self.changed.emit)
-        self.ranges = RangeControls(self.advanced_widget)
-        advanced_grid.addWidget(self.ranges, 12, 0, 1, 5)
+        for group in (self.cover, self.chapters, self.cookies, self.subtitles, self.network, self.naming):
+            group.changed.connect(self.changed.emit)
+        for group in (self.cover, self.chapters, self.cookies, self.subtitles):
+            group.changed.connect(self._refresh_summary)
         self.ranges.changed.connect(self._ranges_changed)
-        self.trim_start_edit.textChanged.connect(self._refresh_summary)
-        self.trim_end_edit.textChanged.connect(self._refresh_summary)
+        self.source_file_check.toggled.connect(self._source_file_toggled)
+        self.trim_start_edit.textChanged.connect(self.refresh)
+        self.trim_end_edit.textChanged.connect(self.refresh)
+        self.trim_download_combo.currentIndexChanged.connect(self.refresh)
         self._set_containers()
         self.format_combo.currentIndexChanged.connect(self._mode_changed)
         self.container_combo.currentIndexChanged.connect(self._container_changed)
@@ -200,7 +43,7 @@ class OutputControls(QGroupBox):
             combo.currentIndexChanged.connect(self.refresh)
         self.refresh()
         self.profiles = ProfileControls(self)
-        grid.addWidget(self.profiles, 0, 0, 1, 3)
+        self.profile_layout.addWidget(self.profiles)
         register(self, self._retranslate)
 
     def _field_header(self, topic, label, field):
@@ -214,6 +57,7 @@ class OutputControls(QGroupBox):
         button = FieldHelpButton(topic, field, header)
         layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addStretch(1)
+        self.field_headers[topic] = header
         self.help_buttons[topic] = button
         return header
 
@@ -224,15 +68,19 @@ class OutputControls(QGroupBox):
 
     def _toggle_advanced(self, expanded):
         self.advanced_widget.setVisible(expanded)
-        self.summary_label.setVisible(not expanded)
+        self.summary_label.setVisible(True)
         self.advanced_toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
 
     def _refresh_summary(self):
-        container = (tr('Automatic container') if self.container_combo.currentData() == 'auto' else
+        container = (tr('Automatic') if self.container_combo.currentData() == 'auto' else
                      'Ogg Opus' if self.container_combo.currentData() == 'opus' else self.container_combo.currentText())
         video = self.mode() == 'video'
         codecs = ([self.codec_combo.currentText()] if video else []) + [self.audio_codec_combo.currentText()]
+        if video and self.codec_combo.currentData() == self.audio_codec_combo.currentData() == 'original':
+            codecs = [tr('Keep source codecs')]
         text = container if not video and container == codecs[0] else container + ' · ' + ' / '.join(codecs)
+        if self.source_file_check.isChecked():
+            text = tr('Download source file unchanged')
         if video and self.codec_combo.currentData() != 'original':
             text += ' · ' + self.video_quality_combo.currentText()
         if self.audio_codec_combo.currentData() in ('mp3', 'aac', 'opus'):
@@ -250,12 +98,18 @@ class OutputControls(QGroupBox):
             text += ' · ' + tr('Time ranges: {count}', count=count)
         elif start or end:
             text += ' · ' + tr('Trim: {start} – {end}', start=start or '0', end=end or tr('end'))
+        if video and (ranges or start or end):
+            text += ' · ' + tr('Exact cut (re-encode)')
         if self.cookies.mode_combo.currentData() == 'file':
             text += ' · ' + tr('Cookie file')
         elif self.cookies.mode_combo.currentData() == 'browser':
             text += ' · ' + tr('Browser cookies') + ': ' + self.cookies.browser_combo.currentText()
         if self.subtitles.mode_combo.currentData() != 'none':
             text += ' · ' + tr('Subtitles') + ': ' + self.subtitles.mode_combo.currentText()
+        if self.cover.enabled.isChecked():
+            text += ' · ' + tr('Cover artwork')
+        if self.chapters.mode.currentData() != 'none':
+            text += ' · ' + self.chapters.mode.currentText()
         self.summary_label.setText(text)
 
     def _audio_format_selected(self):
@@ -308,8 +162,29 @@ class OutputControls(QGroupBox):
         del blocker
 
     def _mode_changed(self):
+        if self.mode() == 'audio':
+            self.source_file_check.setChecked(False)
         self._set_containers()
         self._container_changed()
+
+    def _source_file_toggled(self, checked):
+        blocker = QSignalBlocker(self)
+        if checked:
+            widgets = (self.container_combo, self.codec_combo, self.audio_codec_combo,
+                       self.bit_depth_combo, self.trim_start_edit, self.trim_end_edit)
+            blockers = [QSignalBlocker(widget) for widget in widgets]
+            for combo, value in ((self.container_combo, 'auto'), (self.codec_combo, 'original'),
+                                 (self.audio_codec_combo, 'original'), (self.bit_depth_combo, 'original')):
+                combo.setCurrentIndex(combo.findData(value))
+            self.trim_start_edit.clear()
+            self.trim_end_edit.clear()
+            self.subtitles.restore({})
+            self.cover.restore({})
+            self.chapters.restore({})
+            self.ranges.restore({})
+            del blockers
+        del blocker
+        self.refresh()
 
     def _container_changed(self):
         allowed_video, allowed_audio = allowed_codecs(self.mode(), self.container_combo.currentData())
@@ -323,12 +198,13 @@ class OutputControls(QGroupBox):
                 del blocker
         self.refresh()
         if reset:
-            self.hint.setText(tr('{choices} reset to Original to match the selected output profile. ', choices='; '.join(reset))
+            self.hint.setText(tr('{choices} reset to Keep source codec to match the selected output profile. ', choices='; '.join(reset))
                               + self.hint.text())
 
     def values(self):
         mode = self.mode()
         return dict(**self.cookies.values(), **self.subtitles.values(), **self.network.values(), **self.naming.values(), **self.cover.values(), **self.chapters.values(), **self.ranges.values(), output_mode=mode,
+                    output_handling='source' if self.source_file_check.isChecked() else 'processed',
                     container=self.container_combo.currentData(),
                     video_codec=self.codec_combo.currentData() if mode == "video" else "original",
                     audio_codec=self.audio_codec_combo.currentData(),
@@ -341,8 +217,9 @@ class OutputControls(QGroupBox):
         combos = (self.format_combo, self.container_combo, self.codec_combo, self.audio_codec_combo,
                   self.video_quality_combo, self.bitrate_combo, self.bit_depth_combo, self.quality_combo, self.workers_spin,
                   self.video_workers_spin, self.ffmpeg_threads_spin)
-        combos += (self.fragment_downloads_spin, self.network_connections_spin, self.trim_download_combo)
+        combos += (self.fragment_downloads_spin, self.network_connections_spin, self.trim_download_combo, self.source_file_check)
         blockers = [QSignalBlocker(widget) for widget in combos]
+        self.source_file_check.setChecked(data.get('output_handling', 'processed') == 'source')
         self.format_combo.setCurrentIndex(self.format_combo.findData(
             {"video": "MP4", "audio": "MP3"}[data["output_mode"]]))
         self._set_containers()
@@ -398,10 +275,9 @@ class OutputControls(QGroupBox):
 
     def _ranges_changed(self):
         active = bool(self.ranges.values()['trim_ranges'])
-        self.trim_start_edit.setEnabled(not active)
-        self.trim_end_edit.setEnabled(not active)
-        self._refresh_summary()
-        self.changed.emit()
+        self.trim_start_edit.setEnabled(not active and not self.source_file_check.isChecked())
+        self.trim_end_edit.setEnabled(not active and not self.source_file_check.isChecked())
+        self.refresh()
 
     def set_encoders(self, encoders):
         self.encoders = set(encoders)
@@ -411,6 +287,10 @@ class OutputControls(QGroupBox):
 
     def refresh(self):
         mode = self.mode()
+        source_file = self.source_file_check.isChecked()
+        exact_cut = mode == 'video' and bool(self.trim_start_edit.text().strip() or self.trim_end_edit.text().strip()
+                                           or self.ranges.values()['trim_ranges'])
+        self.source_file_check.setVisible(mode == 'video')
         self.subtitles.set_video_supported(mode == 'video')
         video = mode != "audio"
         self.quality_combo.setEnabled(video)
@@ -422,15 +302,20 @@ class OutputControls(QGroupBox):
             'Resolution limit' if video else 'Audio format', self.quality_combo if video else self.audio_format_combo)
         if not video:
             self._sync_audio_format()
-        self.container_combo.setEnabled(True)
-        self.codec_combo.setEnabled(mode == "video")
-        self.audio_codec_combo.setEnabled(True)
-        self.video_quality_combo.setEnabled(mode == "video" and self.codec_combo.currentData() != "original")
+        self.container_combo.setEnabled(not source_file)
+        self.codec_combo.setEnabled(mode == "video" and not source_file)
+        self.audio_codec_combo.setEnabled(not source_file)
+        self.video_quality_combo.setEnabled(mode == "video" and (self.codec_combo.currentData() != "original" or exact_cut))
         self.bitrate_combo.setEnabled(self.audio_codec_combo.currentData() in ("mp3", "aac", "opus"))
         lossless = self.audio_codec_combo.currentData() in ("flac", "lpcm")
         self.bit_depth_combo.setVisible(lossless)
         self.bit_depth_label.setVisible(lossless)
         self.bit_depth_header.setVisible(lossless)
+        for widget in (self.subtitles, self.cover, self.chapters, self.ranges, self.trim_download_combo):
+            widget.setEnabled(not source_file)
+        ranges_active = bool(self.ranges.values()['trim_ranges'])
+        self.trim_start_edit.setEnabled(not source_file and not ranges_active)
+        self.trim_end_edit.setEnabled(not source_file and not ranges_active)
         allowed_video, allowed_audio = allowed_codecs(mode, self.container_combo.currentData())
         for combo, allowed in ((self.codec_combo, allowed_video), (self.audio_codec_combo, allowed_audio)):
             for index in range(combo.count()):
@@ -449,11 +334,15 @@ class OutputControls(QGroupBox):
         except ValueError as error:
             self.hint.setText(tr(str(error)))
         else:
-            if lossless:
+            if source_file:
+                text = 'Only a combined source file is downloaded. Its container and bytes are preserved without merging or re-encoding. If no suitable file exists, the task stops.'
+            elif exact_cut:
+                text = 'Timed video cuts are re-encoded for precise boundaries. Keep source codec preserves the codec, not the compressed frames during trimming.'
+            elif lossless:
                 text = "Lossless output does not restore quality lost in the source. Original preserves known bit depth; otherwise 24-bit is used."
             elif ((self.codec_combo.currentData() != "original" and mode == "video")
                   or self.audio_codec_combo.currentData() not in ("original", "none")):
-                text = "Matching codecs are copied. Quality and bitrate apply only when conversion is needed (slower, potentially lossy)."
+                text = "Matching codecs are copied except for exact video cuts. Quality and bitrate apply when re-encoding is needed (slower, potentially lossy)."
             else:
                 text = "Original streams are copied. An incompatible container requires another container or explicit codec conversion."
             self.hint.setText(tr(text))

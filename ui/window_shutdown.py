@@ -17,6 +17,8 @@ class WindowShutdown(QObject):
         self.update_on_close = False
         self.preferences_closed = False
         self.queue_closed = False
+        self._waiting_for_warning = False
+        self._waiting_for_preferences_warning = False
 
     def handle_close(self, event):
         window = self.window
@@ -24,7 +26,7 @@ class WindowShutdown(QObject):
             event.accept()
             return
         event.ignore()
-        if self.closing:
+        if self.closing or self._waiting_for_preferences_warning:
             return
         if self.update_on_close:
             manager = window.controller.manager
@@ -45,6 +47,7 @@ class WindowShutdown(QObject):
                 return
         if not self.preferences_closed:
             self.preferences_closed = True
+            self._waiting_for_preferences_warning = True
             if not window.preferences.close():
                 # Keep the save error visible until acknowledged, then resume
                 # the ordinary asynchronous shutdown without retrying forever.
@@ -56,8 +59,9 @@ class WindowShutdown(QObject):
                                        "Click OK to continue closing.", "Use the log file location below for details.")
                     warning = next(box for box in window._message_boxes
                                    if box.property('_message_key') == "Preferences warning")
-                warning.finished.connect(lambda result: window.close())
+                warning.finished.connect(self._preferences_warning_acknowledged)
                 return
+            self._waiting_for_preferences_warning = False
         self.closing = True
         window.finish_actions.close()
         if window.playlist_dialog is not None:
@@ -84,7 +88,7 @@ class WindowShutdown(QObject):
 
     def finish(self):
         window = self.window
-        if self.allow_close:
+        if self.allow_close or self._waiting_for_warning or self._waiting_for_preferences_warning:
             return
         if not self.queue_closed:
             saved = window.queue_persistence.close()
@@ -99,7 +103,7 @@ class WindowShutdown(QObject):
                         'Your queue could not be saved. Recent changes may not be restored next time.', '')
                     warning = next(box for box in window._message_boxes
                                    if box.property('_message_key') == 'Queue warning')
-                warning.finished.connect(lambda result: self.finish())
+                self._wait_for_warning(warning)
                 return
         if self.update_on_close:
             try:
@@ -113,13 +117,30 @@ class WindowShutdown(QObject):
                 box.setWindowTitle(tr('Software update'))
                 box.setText(tr('The update could not be completed. Your current version is unchanged.'))
                 box.setDetailedText(str(error))
-                box.finished.connect(lambda result: self.finish())
                 window._open_message(box)
+                self._wait_for_warning(box)
                 return
         self.allow_close = True
         for box in list(window._message_boxes):
             box.reject()
         window.close()
+
+    def _wait_for_warning(self, box):
+        # QueuePersistence.closed can schedule another finish while the current
+        # finish is showing an error. Saving is settled, but shutdown must still
+        # wait for the user to acknowledge that error.
+        self._waiting_for_warning = True
+        box.finished.connect(self._warning_acknowledged)
+
+    def _warning_acknowledged(self, result):
+        self._waiting_for_warning = False
+        self.schedule_finish()
+
+    def _preferences_warning_acknowledged(self, result):
+        self._waiting_for_preferences_warning = False
+        # Resume the initial close flow only after the warning's own close
+        # event returns; workers and queue persistence have not shut down yet.
+        QTimer.singleShot(0, self.window.close)
 
     def ask_choice(self):
         window = self.window

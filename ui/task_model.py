@@ -18,7 +18,7 @@ PROGRESS_ROLE = Qt.ItemDataRole.UserRole + 2
 
 TABLE_TASK_FIELDS = (
     'id', 'url', 'title', 'format', 'quality', 'state', 'status', 'progress', 'warnings',
-    'output_path', 'output_mode', 'container', 'video_codec', 'audio_codec',
+    'output_path', 'output_mode', 'output_handling', 'container', 'video_codec', 'audio_codec',
     'audio_bit_depth', '_progress_stage', 'speed_bps', 'eta_seconds',
 )
 _FIELD_POSITIONS = {key: index for index, key in enumerate(TABLE_TASK_FIELDS)}
@@ -143,10 +143,12 @@ class TaskTableModel(QAbstractTableModel):
         if column == 2 and row.snapshot.get("output_mode") in ("video", "audio"):
             task = row.snapshot
             details = tr('Mode: {value}', value=tr(task['output_mode'].title()))
+            if task.get('output_handling') == 'source':
+                details += '\n' + tr('Download source file unchanged')
             details += '\n' + tr('Container: {value}', value=tr(CONTAINERS.get(task.get('container'), 'Automatic')))
             if task.get("output_mode") != "audio":
-                details += '\n' + tr('Video codec: {value}', value=tr(VIDEO_CODECS.get(task.get('video_codec'), 'Original')))
-            details += '\n' + tr('Audio codec: {value}', value=tr(AUDIO_CODECS.get(task.get('audio_codec'), 'Original')))
+                details += '\n' + tr('Video codec: {value}', value=tr(VIDEO_CODECS.get(task.get('video_codec'), 'Keep source codec')))
+            details += '\n' + tr('Audio codec: {value}', value=tr(AUDIO_CODECS.get(task.get('audio_codec'), 'Keep source codec')))
             if task.get("audio_codec") in ("flac", "lpcm"):
                 depth = task.get("audio_bit_depth", "original")
                 details += '\n' + tr('Bit depth: {value}', value=tr('Original' if depth == 'original' else depth + '-bit'))

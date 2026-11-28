@@ -185,8 +185,21 @@ class WindowTaskActions(QObject):
 
     def _validation_warning(self, title, text, details=''):
         window = self.window
-        if title in ('Invalid trim range', 'Invalid output profile', 'Cookie settings', 'Subtitle settings', 'Network settings', 'File and folder naming'):
-            window.output_controls.advanced_toggle.setChecked(True)
+        controls = window.output_controls
+        target = {
+            'Invalid trim range': controls.ranges if controls.ranges.values()['trim_ranges'] else controls.trim_start_edit,
+            'Invalid output profile': controls.container_combo,
+            'Cookie settings': (controls.cookies.file_edit if controls.cookies.mode_combo.currentData() == 'file' else
+                                controls.cookies.profile_edit if controls.cookies.mode_combo.currentData() == 'browser' else
+                                controls.cookies.mode_combo),
+            'Subtitle settings': controls.subtitles,
+            'Network settings': controls.network,
+            'File and folder naming': controls.naming,
+        }.get(title)
+        if target is not None:
+            controls.advanced_toggle.setChecked(True)
+            controls.sections.show_section_for(target)
+            window.options_scroll.reveal_widget(target)
         log_warning(title, text, [('details', details)],
                     once_key=('input_validation', title, text, details),
                     event='input_validation_failed', component='qt')
