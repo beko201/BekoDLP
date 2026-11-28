@@ -21,6 +21,34 @@ AUDIO = {'format_id': 'audio', 'ext': 'm4a', 'vcodec': 'none', 'acodec': 'aac',
 
 
 class ResolutionCapTests(unittest.TestCase):
+    def test_shorts_resolution_cap_uses_the_shorter_side(self):
+        raw = [dict(video_format(256), width=144), dict(video_format(426), width=240),
+               dict(video_format(1280), width=720), AUDIO]
+        info = downloader.YTInfo('https://www.youtube.com/watch?v=short', {'formats':raw})
+        for quality, width, height in (('144p',144,256), ('240p',240,426), ('720p',720,1280)):
+            with self.subTest(quality=quality):
+                task = {'quality':quality,'output_mode':'video','video_codec':'original','audio_codec':'original'}
+                selected = SourcePreparer.select_sources(info,task)
+                self.assertEqual(len(selected),2)
+                self.assertEqual((selected[0].width, selected[0].height),(width,height))
+
+    def test_real_selector_accepts_portrait_144p_without_lifting_the_cap(self):
+        from ytdlp_process import YtDlpProcess
+        for with_audio in (True,False):
+            for dimensions, expected in (([(144,256),(720,1280)],256), ([(720,1280)],None)):
+                with self.subTest(audio=with_audio,dimensions=dimensions):
+                    task={'quality':'144p','output_mode':'video','audio_codec':'original' if with_audio else 'none'}
+                    raw={'id':'short','title':'Short','extractor':'generic','formats':[
+                        *(dict(video_format(h),width=w) for w,h in dimensions),AUDIO]}
+                    process=YtDlpProcess({'format':SourcePreparer.selector_expression(task),'logger':Mock()})
+                    if expected is None:
+                        with self.assertRaisesRegex(RuntimeError,'Requested format is not available'):
+                            process.process_ie_result(raw,download=False)
+                    else:
+                        result=process.process_ie_result(raw,download=False)
+                        selected=result.get('requested_formats') or [result]
+                        self.assertEqual([f['height'] for f in selected if f.get('vcodec')!='none'],[expected])
+
     def test_native_selection_uses_highest_resolution_within_cap(self):
         cases = [
             ([video_format(1080), video_format(360)], '480p', 360),
@@ -73,7 +101,8 @@ class ResolutionCapTests(unittest.TestCase):
                 app._download_format.assert_not_called()
                 fallback.assert_called_once()
                 task = fallback.call_args.args[5]
-                self.assertEqual(SourcePreparer.selector_expression(task), 'bv*[height<=480]+ba/b[height<=480]')
+                self.assertEqual(SourcePreparer.selector_expression(task),
+                                 'bv*[height<=480]+ba/bv*[width<=480]+ba/b[height<=480]/b[width<=480]')
 
     def test_real_ytdlp_selector_never_uses_unbounded_fallback(self):
         for force_h264 in (False, True):

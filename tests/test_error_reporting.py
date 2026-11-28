@@ -230,6 +230,36 @@ class ErrorReportingTests(unittest.TestCase):
         manager.engine = DownloadEngine(manager, ffmpeg='ffmpeg', ffprobe='ffprobe')
         return manager
 
+    def test_task_warning_creates_log_with_context_and_deduplicates(self):
+        manager = self.make_logging_manager()
+        tid = manager.add_urls(['https://example.com/warning'], TaskOptions(folder=str(self.folder)))[0]
+        manager.begin_task_attempt(tid)
+        manager.set_log_stage(tid, 'subtitle')
+        message = 'No subtitles were available for the selected languages.'
+        manager.add_warning(tid, message)
+        manager.add_warning(tid, message)
+        text = self.text()
+        self.assertTrue(self.log.is_file())
+        self.assertEqual(text.count(message), 1)
+        self.assertIn('[WARNING]', text)
+        self.assertIn('[event=task_warning]', text)
+        self.assertIn(f'[task={tid}] [attempt=1] [stage=subtitle]', text)
+        self.assertEqual(manager.get_task(tid)['warnings'], [message])
+        self.assertNotIn('traceback:', text)
+
+    def test_task_warning_recreates_deleted_log(self):
+        manager = self.make_logging_manager()
+        tids = manager.add_urls(['https://example.com/one', 'https://example.com/two'],
+                                TaskOptions(folder=str(self.folder)))
+        message = 'No source chapters were available in this range; the normal output was kept.'
+        manager.add_warning(tids[0], message)
+        self.assertTrue(self.log.is_file())
+        self.log.unlink()
+        manager.add_warning(tids[1], message)
+        self.assertTrue(self.log.is_file())
+        self.assertIn(message, self.text())
+        self.assertIn(f'[task={tids[1]}]', self.text())
+
     @patch.object(app_logging, '_LOG_DEBUG', True)
     def test_retry_keeps_task_identity_and_increments_attempt_without_context_leak(self):
         manager = self.make_logging_manager()

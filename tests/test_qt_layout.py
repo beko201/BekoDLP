@@ -51,13 +51,15 @@ class OptionsLayoutTests(unittest.TestCase):
                         controls.format_combo.setCurrentIndex(controls.format_combo.findData('MP4' if codec is None else 'MP3'))
                         if codec:
                             controls.audio_format_combo.setCurrentIndex(controls.audio_format_combo.findData(codec))
-                        for expanded in (True, False, True):
+                        for expanded, section in ((False, 0), *((True, i) for i in range(5))):
                             controls.advanced_toggle.setChecked(expanded)
+                            controls.sections.setCurrentIndex(section)
                             for _ in range(5):
                                 self.app.processEvents()
                             if not expanded:
                                 continue
-                            with self.subTest(language=code, size=(width, height), codec=codec):
+                            with self.subTest(language=code, size=(width, height), codec=codec, section=section):
+                                self.assertGreaterEqual(window.task_table.height(), 100)
                                 self.assertTrue(window.preview_panel.isVisible())
                                 grid = controls.advanced_widget.layout()
                                 widgets = [grid.itemAt(i).widget() for i in range(grid.count())

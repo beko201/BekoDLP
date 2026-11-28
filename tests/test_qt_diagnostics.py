@@ -16,6 +16,8 @@ from errors import MediaOperationError
 from ui.main_window import MainWindow
 from qt_support import finish_window_close
 from ui import diagnostics as qt_diagnostics
+from ui.i18n import set_language
+from source_formats import SOURCE_FILE_UNAVAILABLE
 
 
 class QtDiagnosticsTests(unittest.TestCase):
@@ -124,6 +126,32 @@ class QtDiagnosticsTests(unittest.TestCase):
         self.assertIn(f'Task: {tid}', text)
         self.assertIn('Attempt: 1', text)
         self.assertIn('Stage: convert', text)
+
+    def test_source_file_error_explains_frozen_task_options_in_turkish(self):
+        set_language('tr')
+        self.addCleanup(set_language,'en')
+        tid = self.manager.add_urls(['https://example.com/source'],
+                                   TaskOptions(folder=str(self.folder),output_handling='source'))[0]
+        self.manager.update_task(tid,status='Error: '+SOURCE_FILE_UNAVAILABLE)
+        # Current controls may already be switched back to normal downloading.
+        self.assertFalse(self.window.output_controls.source_file_check.isChecked())
+        self.window.show_task_details(tid)
+        box = next(iter(self.window._message_boxes))
+        self.assertIn('açıkken eklendi',box.text())
+        self.assertIn('yeni görev',box.text())
+        self.assertIn('mevcut görevlerde',box.text())
+        self.assertIn(SOURCE_FILE_UNAVAILABLE,box.detailedText())
+        self.assertEqual(self.manager.get_task(tid)['output_handling'],'source')
+
+    def test_finished_queue_shows_full_processing_and_separate_failure_count(self):
+        failed,done = self.manager.add_urls(['https://example.com/fail','https://example.com/done'],
+                                          TaskOptions(folder=str(self.folder)))
+        self.manager.update_task(failed,status='Error: unavailable',progress=0)
+        self.manager.update_task(done,status='Completed',progress=100)
+        self.window.controller.poll()
+        self.assertEqual(self.window.global_progress.value(),100)
+        self.assertIn('1 failed',self.window.task_count_label.text())
+        self.assertIn('Failed and cancelled',self.window.global_progress.toolTip())
 
     def test_export_failure_is_displayed_and_preserves_existing_file(self):
         destination = self.folder / 'diagnostics.txt'

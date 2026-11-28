@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from task_manager import TaskManager, TaskOptions
+from task_state import TERMINAL_STATES, state_of, TaskState
 
 
 class TaskSummaryTests(unittest.TestCase):
@@ -31,8 +32,35 @@ class TaskSummaryTests(unittest.TestCase):
         self.assertEqual(summary.clearable,
                          sum(t["status"].startswith(("Completed", "Error", "Queu", "Wait"))
                              or t["status"] == "Cancelled" for t in tasks))
-        expected = round(math.fsum(t.get("progress", 0) for t in tasks) / len(tasks)) if tasks else 0
+        expected = round(math.fsum(100 if state_of(t) in TERMINAL_STATES else t.get("progress", 0)
+                                  for t in tasks) / len(tasks)) if tasks else 0
         self.assertEqual(summary.progress, expected)
+
+    def test_failed_and_completed_tasks_finish_overall_processing(self):
+        failed, completed = self.add(2)
+        self.manager.engine.process_task.side_effect = lambda task,worker: self.manager.update_task(
+            task[0],state=TaskState.FAILED,status='Error: source unavailable',progress=0)
+        self.manager._process_task((failed,self.manager.get_task(failed)['url']),1)
+        self.manager.update_task(completed,state=TaskState.COMPLETED,status='Completed',progress=100)
+        summary = self.manager.summary()
+        self.assertEqual(summary.progress,100)
+        self.assertEqual(summary.failed,1)
+        self.assertEqual(self.manager.get_task(failed)['progress'],0)
+        self.assert_summary_matches_tasks()
+        self.manager.retry_failed([failed])
+        self.assertEqual(self.manager.summary().progress,50)
+        self.assertEqual(self.manager.summary().failed,0)
+
+    def test_cancelled_task_finishes_processing_but_cancelling_task_does_not(self):
+        tid = self.add(1)[0]
+        self.manager.update_task(tid,state=TaskState.CANCELLING,status='Cancelling',progress=20)
+        self.assertEqual(self.manager.summary().progress,20)
+        self.manager.update_task(tid,state=TaskState.CANCELLED,status='Cancelled',progress=0)
+        self.assertEqual(self.manager.summary().progress,100)
+        pending = self.add(1)[0]
+        self.assertEqual(self.manager.summary().progress,50)
+        self.manager.update_task(pending,state=TaskState.COMPLETED,status='Completed',progress=100)
+        self.assertEqual(self.manager.summary().progress,100)
 
     def test_lifecycle_cancellation_retry_and_clear_keep_totals_in_sync(self):
         failed, complete, cancelled, waiting, pending = self.add(5)

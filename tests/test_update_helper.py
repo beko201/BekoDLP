@@ -7,13 +7,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 import zipfile
 import io
 from tests.package_fixture import package_payload
 from package_layout import MANIFEST_NAME, file_sha256
-from process_utils import NO_WINDOW
+from process_utils import NO_WINDOW, psutil
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows update helper')
@@ -125,7 +124,13 @@ class UpdateHelperTests(unittest.TestCase):
     def test_launcher_survives_parent_exit_and_completes_installation(self):
         executable = self.compile_fixture(True)
         self.prepare(executable)
-        shutil.copyfile(self.script, self.root / 'tools/apply_update.ps1')
+        # Keep the helper alive after it removes staging. That removal alone
+        # does not mean its working-directory handle has been released.
+        delayed_helper = self.script.read_text(encoding='utf-8') + '''
+Start-Sleep -Milliseconds 500
+[IO.File]::WriteAllText((Join-Path ([IO.Path]::GetDirectoryName($stage)) 'helper-finished.txt'), 'finished')
+'''
+        (self.root / 'tools/apply_update.ps1').write_text(delayed_helper, encoding='utf-8')
         # Exercise the production launcher in a separate process, then let that
         # process exit just as the GUI does. The helper must run without a console.
         launcher = '''
@@ -139,20 +144,34 @@ stage = SimpleNamespace(verified=True, folder=Path(sys.argv[1]),
     payload=Path(sys.argv[1]) / 'payload')
 with patch('updates.can_self_update', return_value=True), \\
      patch('updates.sys.executable', str(stage.target)):
-    launch_update(stage)
+    print(launch_update(stage).pid, flush=True)
 '''
         result = subprocess.run([sys.executable, '-c', launcher, str(self.stage),
                                  str(self.target), self.data['sha256']],
                                 cwd=Path(__file__).resolve().parents[1],
                                 capture_output=True, text=True, timeout=15, **NO_WINDOW)
         self.assertEqual(result.returncode, 0, result.stderr)
-        deadline = time.monotonic() + 20
+        try:
+            helper = psutil.Process(int(result.stdout.strip()))
+        except psutil.NoSuchProcess:
+            helper = None  # It may already have finished before the launcher returns.
+        if helper is not None:
+            def stop_helper():
+                try:
+                    if helper.is_running():
+                        helper.terminate()
+                    helper.wait(timeout=10)
+                except psutil.NoSuchProcess:
+                    pass
+            # unittest cleanups run in reverse order, so this precedes removal
+            # of the temporary folder even if an assertion or wait fails.
+            self.addCleanup(stop_helper)
+            self.assertEqual(helper.wait(timeout=45), 0, 'The update helper failed after its parent exited.')
         error = self.stage / 'update-error.txt'
-        while self.stage.exists() and not error.exists() and time.monotonic() < deadline:
-            time.sleep(.05)
         self.assertFalse(self.stage.exists(),
                          error.read_text(encoding='utf-8-sig') if error.exists()
                          else 'The background helper did not complete installation after its parent exited.')
+        self.assertEqual((self.folder / 'helper-finished.txt').read_text(), 'finished')
         self.assertEqual(self.target.read_bytes(), executable)
         for name in self.user_files:
             self.assertEqual((self.root / name).read_bytes(), b'USER DATA')

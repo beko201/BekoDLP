@@ -47,6 +47,63 @@ class OutputPlanTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-c:a") + 1], "aac")
         self.assertEqual(cmd[cmd.index("-b:a") + 1], "256k")
 
+    def test_original_vp8_cut_uses_libvpx_and_keeps_audio_without_encoding(self):
+        sources = self.sources(video='vp8', audio='opus', extension='webm')
+        for quality in ('high', 'balanced', 'small'):
+            with self.subTest(quality=quality):
+                task = self.task(trim_start='1', trim_end='2', video_quality=quality)
+                pending = build_output_plan(task, sources)
+                self.assertTrue(pending.needs_encoders)
+                plan = build_output_plan(task, sources, {'libvpx'})
+                self.assertEqual((plan.video.target_codec, plan.video.encoder), ('vp8', 'libvpx'))
+                self.assertEqual(plan.audio.action, StreamAction.COPY)
+                self.assertEqual(plan.container, 'webm')
+                self.assertFalse(plan.needs_encoders)
+
+    def test_original_vp8_without_a_cut_does_not_need_an_encoder(self):
+        sources = replace(self.sources(video='vp8', audio='opus', extension='webm'),
+                          ebml_doctypes=('webm',))
+        plan = build_output_plan(self.task(), sources, set())
+        self.assertTrue(plan.preserve_original_file)
+        self.assertEqual(plan.video.action, StreamAction.COPY)
+
+    def test_original_vp8_cut_reports_the_required_encoder_when_it_is_missing(self):
+        with self.assertRaisesRegex(RuntimeError, 'libvpx'):
+            build_output_plan(self.task(trim_start='1', trim_end='2'),
+                              self.sources(video='vp8', audio='opus', extension='webm'), set())
+
+    def test_original_theora_cuts_use_libtheora_with_supported_quality_options(self):
+        sources = self.sources(video='theora', audio='vorbis', extension='ogv')
+        qualities = []
+        for quality in ('high', 'balanced', 'small'):
+            with self.subTest(quality=quality):
+                task = self.task(trim_start='1', trim_end='2', video_quality=quality)
+                self.assertTrue(build_output_plan(task, sources).needs_encoders)
+                plan = build_output_plan(task, sources, {'libtheora'})
+                self.assertEqual((plan.video.target_codec, plan.video.encoder), ('theora', 'libtheora'))
+                self.assertEqual(plan.audio.action, StreamAction.COPY)
+                self.assertEqual(plan.audio.target_codec, 'vorbis')
+                self.assertEqual(plan.container, 'mkv')
+                command = build_ffmpeg_command('ffmpeg', sources, plan, 'cut.mkv', trim=(1, 2))
+                self.assertEqual(command.count('-ss'), 1)
+                self.assertGreater(command.index('-ss'), command.index('-i'))
+                qualities.append(int(command[command.index('-q:v') + 1]))
+                self.assertNotIn('-crf', command)
+                self.assertNotIn('-cpu-used', command)
+        self.assertEqual(len(qualities), 3)
+        self.assertTrue(10 >= qualities[0] > qualities[1] > qualities[2] >= 0)
+
+    def test_original_theora_without_cut_keeps_copying_without_an_encoder(self):
+        plan = build_output_plan(self.task(), self.sources(video='theora', audio='vorbis', extension='ogv'), set())
+        self.assertEqual(plan.video.action, StreamAction.COPY)
+        self.assertEqual(plan.audio.action, StreamAction.COPY)
+        self.assertFalse(plan.needs_encoders)
+
+    def test_original_theora_cut_reports_the_missing_libtheora_encoder(self):
+        with self.assertRaisesRegex(RuntimeError, 'libtheora'):
+            build_output_plan(self.task(trim_start='1', trim_end='2'),
+                              self.sources(video='theora', audio='vorbis', extension='ogv'), set())
+
     def test_automatic_audio_bitrate_resolves_for_encoding_and_is_ignored_for_copy(self):
         for codec, encoder, bitrate in (('mp3', 'libmp3lame', '192k'), ('aac', 'aac', '192k'),
                                         ('opus', 'libopus', '128k')):
@@ -140,6 +197,22 @@ class OutputPlanTests(unittest.TestCase):
         sources = replace(sources, streams=sources.streams + (SourceStream(0, 8, "data", "bin_data"),))
         with self.assertRaisesRegex(RuntimeError, "cannot be copied"):
             build_output_plan(self.task(output_mode="audio"), sources)
+
+    def test_original_audio_cuts_use_a_remux_plan_instead_of_file_preservation(self):
+        sources = replace(self.sources(video=None, extension='m4a'),
+                          format_names=('mov,mp4,m4a,3gp,3g2,mj2',), major_brands=('dash',))
+        for changes in ({'trim_start': '0'}, {'trim_end': '2'},
+                        {'trim_start': '1', 'trim_end': '2'}, {'trim_ranges': '1 - 2'},
+                        {'chapter_mode': 'split'}):
+            with self.subTest(changes=changes):
+                plan = build_output_plan(self.task(output_mode='audio', **changes), sources, set())
+                self.assertFalse(plan.preserve_original_file)
+                self.assertEqual((plan.container, plan.extension), ('m4a', 'm4a'))
+                self.assertEqual(plan.audio.action, StreamAction.COPY)
+                self.assertFalse(plan.needs_encoders)
+                verify_output({'streams': [{'codec_type': 'audio', 'codec_name': 'aac'}],
+                               'format': {'format_name': sources.format_names[0],
+                                          'tags': {'major_brand': 'M4A '}}}, plan)
 
     def test_single_video_preservation_requires_exact_streams_and_container_evidence(self):
         sources = replace(self.sources(), ebml_doctypes=("matroska",))

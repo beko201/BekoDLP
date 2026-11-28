@@ -48,6 +48,8 @@ class MediaProbeTests(unittest.TestCase):
                 self.assertEqual(probe["format"]["format_name"], "mov,mp4")
                 command = run.call_args.args[0]
                 self.assertIn("format=format_name,duration", command[command.index("-show_entries") + 1])
+                self.assertIn('avg_frame_rate', command[command.index('-show_entries') + 1])
+                self.assertIn('r_frame_rate', command[command.index('-show_entries') + 1])
                 cache = self.engine._probe_cache.get()
             self.assertFalse(cache.entries)
             self.assertIsNone(self.engine._probe_cache.get())

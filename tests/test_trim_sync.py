@@ -95,10 +95,10 @@ class TrimSyncTests(unittest.TestCase):
                 path, task = self.cut(extension)
                 self.assertEqual(runner.call_count, 1)
                 command = runner.call_args.args[2]
-                self.assertEqual(command[command.index('-c:v') + 1], 'copy')
+                self.assertEqual(command[command.index('-c:v') + 1], 'libvpx-vp9')
                 self.assertEqual(command[command.index('-c:a') + 1], 'copy')
-                self.assertAlmostEqual(self.assert_sync(path, 4), 8.3, delta=.1)
-                self.assertTrue(any('keyframe' in warning for warning in task['warnings']))
+                self.assertAlmostEqual(self.assert_sync(path, .7), 5, delta=.15)
+                self.assertFalse(task.get('warnings'))
 
     def test_video_conversion_discards_copied_audio_preroll_without_marker_drift(self):
         path, task = self.cut(container='mkv', video_codec='h264')
@@ -111,15 +111,17 @@ class TrimSyncTests(unittest.TestCase):
                         '-output_ts_offset', '5', str(shifted)])
         self.assertAlmostEqual(self.engine._ffprobe_copy_start(shifted, 0, 3.3), 0, delta=.001)
 
-    def test_cancelled_keyframe_lookup_does_not_rebuild_full_output(self):
-        with patch.object(self.engine, '_ffprobe_copy_start', side_effect=DownloadCancelled()), \
-                patch.object(self.engine, '_run_ffmpeg') as runner:
+    def test_cancelled_exact_cut_does_not_save_uncut_output(self):
+        with patch.object(self.engine, '_ffprobe_copy_start', side_effect=AssertionError('unexpected keyframe lookup')), \
+                patch.object(self.engine, '_run_ffmpeg', side_effect=DownloadCancelled()) as runner:
             with self.assertRaises(DownloadCancelled):
                 self.cut()
-        runner.assert_not_called()
+        self.assertEqual(runner.call_count,1)
+        self.assertFalse(list(self.folder.glob('T*/clip*')))
 
-    def test_failed_keyframe_lookup_preserves_full_output_with_explicit_warning(self):
-        with patch.object(self.engine, '_ffprobe_copy_start', side_effect=MediaOperationError('invalid timestamps')):
+    def test_exact_cut_does_not_depend_on_keyframe_lookup(self):
+        with patch.object(self.engine, '_ffprobe_copy_start', side_effect=MediaOperationError('invalid timestamps')) as lookup:
             path, task = self.cut()
-        self.assertGreater(self.engine._ffprobe_duration(str(path), self.engine.ffprobe), 11)
-        self.assertTrue(any('full file was saved' in warning for warning in task['warnings']))
+        lookup.assert_not_called()
+        self.assertAlmostEqual(self.assert_sync(path,.7),5,delta=.15)
+        self.assertFalse(task.get('warnings'))

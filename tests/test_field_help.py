@@ -49,6 +49,8 @@ class FieldHelpTests(unittest.TestCase):
         self.assertIsNone(self.app.activePopupWidget())
         set_language('tr')
         button = controls.help_buttons['FFmpeg threads']
+        controls.sections.show_section_for(button)
+        self.app.processEvents()
         self.assertEqual(button.accessibleName(), 'FFmpeg iş parçacıkları hakkında')
         self.assertIn('Otomatik', button.toolTip())
         with patch('ui.field_help.QWhatsThis.showText') as show:

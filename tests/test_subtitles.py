@@ -264,10 +264,10 @@ class SubtitleTests(unittest.TestCase):
     def test_real_task_downloads_authenticated_subtitles_and_aligns_them_to_the_trim(self):
         self.run_authenticated_task('1.2', '2.8', expected_start=0)
 
-    def test_failed_trim_keeps_full_length_subtitle_timestamps(self):
-        self.run_authenticated_task('9', '10', expected_start=.1)
+    def test_invalid_trim_does_not_publish_full_video_or_full_length_subtitles(self):
+        self.run_authenticated_task('9', '10', expected_start=.1, expected_failure=True)
 
-    def run_authenticated_task(self, start, end, expected_start):
+    def run_authenticated_task(self, start, end, expected_start, expected_failure=False):
         requests = []
         owner = self
         class Handler(BaseHTTPRequestHandler):
@@ -302,6 +302,14 @@ class SubtitleTests(unittest.TestCase):
             with patch('engine_metadata.fetch_ytinfo_with_retry', return_value=info):
                 self.manager._process_task((tid, base + '/watch'), 1)
             task = self.manager.get_task(tid)
+            if expected_failure:
+                self.assertEqual(task['state'],'failed')
+                self.assertIn('trim start must be earlier',task['status'])
+                self.assertIsNone(task.get('output_path'))
+                self.assertFalse(list(self.folder.glob('*.srt')))
+                self.assertFalse(list(self.folder.glob('*.mp4')))
+                self.assertFalse(any(path.endswith('.vtt') for path,_ in requests))
+                return
             self.assertTrue(task['status'].startswith('Completed'), task)
             self.assertFalse(any('could not' in warning.lower() and 'subtitle' in warning.lower()
                                  for warning in task.get('warnings', [])), task.get('warnings'))

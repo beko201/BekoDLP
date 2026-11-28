@@ -25,7 +25,7 @@ from section_download import SectionMetadata
 from settings import DEFAULTS
 from task_manager import TaskManager, TaskOptions
 from ui.output_controls import OutputControls
-from errors import DownloadCancelled
+from errors import DownloadCancelled, MediaOperationError
 from process_utils import NO_WINDOW
 from runtime_tools import which_executable
 from ytdlp_process import YtDlpProcess
@@ -123,6 +123,19 @@ class SectionDownloadTests(unittest.TestCase):
         self.server.server_close()
         self.thread.join(2)
 
+    def test_theora_section_requires_full_mode_before_any_transfer(self):
+        options = replace(self.options, trim_start='1', trim_end='2', subtitle_mode='none')
+        tid = self.manager.add_urls([self.base + '/theora'], options)[0]
+        info = download_engine.YTInfo(self.base + '/theora', dict(id='theora', title='Theora', duration=4,
+            formats=[dict(format_id='0', url=self.base + '/source.ogv', ext='ogv', protocol='http',
+                          vcodec='theora', acodec='vorbis', height=96, width=128)]))
+        engine = self.manager.engine
+        with patch.object(engine, 'ytdlp_process') as download:
+            with self.assertRaisesRegex(MediaOperationError, 'Theora.*full download and trim'):
+                SourcePreparer(engine).prepare(tid, 1, info.url, info, asdict(options), str(self.folder))
+        download.assert_not_called()
+        self.assertFalse(self.requests)
+
     def info(self, separate=False):
         def fmt(identifier, name, video, audio):
             return dict(format_id=identifier, url=self.base + '/' + name, ext='m4a' if name.endswith('.m4a') else 'mp4',
@@ -151,9 +164,9 @@ class SectionDownloadTests(unittest.TestCase):
     def test_original_section_uses_less_data_and_preserves_sync_and_source_caption_offset(self):
         tid, output = self.process()
         probe = self.probe(output)
-        self.assertAlmostEqual(float(probe['format']['duration']), 3.5, delta=.15)
+        self.assertAlmostEqual(float(probe['format']['duration']), 3, delta=.15)
         self.assertEqual([stream['codec_name'] for stream in probe['streams']], ['h264', 'aac'])
-        self.assertAlmostEqual(self.manager.engine._subtitle_context[tid]['start'], 20, delta=.05)
+        self.assertAlmostEqual(self.manager.engine._subtitle_context[tid]['start'], 20.5, delta=.05)
         starts = [float(stream.get('start_time') or 0) for stream in probe['streams']]
         self.assertLess(abs(starts[0] - starts[1]), .06)
         self.assertTrue(any(header and not header.startswith('bytes=0-') for _, header in self.requests))
@@ -168,9 +181,9 @@ class SectionDownloadTests(unittest.TestCase):
         sections = [call.args[0]['download_section'] for call in native.call_args_list if 'download_section' in call.args[0]]
         self.assertEqual(sections, [(20.5, 23.5), (90.25, 92.25)])
         self.assertEqual(len(batch.parts), 2)
-        self.assertAlmostEqual(batch.parts[0].start, 20, delta=.05)
-        self.assertAlmostEqual(batch.parts[1].start, 90, delta=.05)
-        self.assertAlmostEqual(float(self.probe(batch.parts[1].path)['format']['duration']), 2.25, delta=.2)
+        self.assertAlmostEqual(batch.parts[0].start, 20.5, delta=.05)
+        self.assertAlmostEqual(batch.parts[1].start, 90.25, delta=.05)
+        self.assertAlmostEqual(float(self.probe(batch.parts[1].path)['format']['duration']), 2, delta=.15)
         self.assertLess(self.transferred, len(self.payloads['source.mp4']))
         self.assertFalse(self.unauthorized)
 
@@ -196,12 +209,29 @@ class SectionDownloadTests(unittest.TestCase):
         self.assertEqual(probe['streams'][0]['codec_name'], 'mp3')
         self.assertAlmostEqual(self.manager.engine._subtitle_context[tid]['start'], 31, delta=.001)
 
+    def test_rounded_metadata_duration_does_not_reject_a_section_ending_at_media_eof(self):
+        info = self.info()
+        info.duration = 121  # Provider rounds up the source's actual 120-second duration.
+        options = replace(self.options, trim_start='118', trim_end='121', video_codec='hevc')
+        with patch.object(self, 'info', return_value=info):
+            tid, output = self.process(options)
+        self.assertAlmostEqual(float(self.probe(output)['format']['duration']), 2, delta=.15)
+        self.assertAlmostEqual(self.manager.engine._subtitle_context[tid]['start'], 118, delta=.05)
+
+    def test_section_ending_before_an_interior_requested_end_is_still_rejected(self):
+        info = self.info()
+        info.duration = 130
+        options = replace(self.options, trim_start='118', trim_end='125')
+        with patch.object(self, 'info', return_value=info):
+            with self.assertRaisesRegex(RuntimeError, 'ended before the requested end'):
+                self.process(options)
+
     def test_manual_separate_video_audio_ids_are_preserved(self):
         options = replace(self.options, source_selection='manual', source_video_id='137', source_audio_id='140')
         tid, output = self.process(options, separate=True)
         probe = self.probe(output)
         self.assertEqual([stream['codec_name'] for stream in probe['streams']], ['h264', 'aac'])
-        self.assertAlmostEqual(float(probe['format']['duration']), 3.5, delta=.15)
+        self.assertAlmostEqual(float(probe['format']['duration']), 3, delta=.15)
         self.assertEqual({name for name, _ in self.requests}, {'video.mp4', 'audio.m4a'})
         self.assertFalse(self.unauthorized)
 

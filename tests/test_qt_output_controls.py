@@ -117,7 +117,7 @@ class OutputControlTests(unittest.TestCase):
         self.assertEqual(controls.audio_codec_combo.currentData(), "original")
         self.assertEqual(len(snapshots), 1)
         self.assertFalse(controls.codec_combo.model().item(controls.codec_combo.findData("h264")).isEnabled())
-        self.assertIn("reset to Original", controls.hint.text())
+        self.assertIn("reset to Keep source codec", controls.hint.text())
         self.assertEqual(TaskOptions(folder=".", **controls.values()).container, "webm")
         choose(controls.codec_combo, "vp9")
         choose(controls.audio_codec_combo, "opus")

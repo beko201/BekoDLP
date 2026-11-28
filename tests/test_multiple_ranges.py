@@ -106,7 +106,7 @@ class MultipleRangeTests(unittest.TestCase):
             self.assertAlmostEqual(float(chapters[0]['start_time']), 0, delta=.02)
         self.assertFalse(task.get('warnings'), task.get('warnings'))
 
-    def test_copy_alignment_and_conversion_offsets(self):
+    def test_source_codec_and_conversion_both_keep_exact_range_offsets(self):
         for codec in ['original', 'vp9']:
             tid, options, private, sources = self.prepare('video.mp4', output_mode='video',
                 video_codec=codec, audio_codec='none', container='mkv', trim_ranges='0.5 - 1.5\n2.5 - 3.5')
@@ -114,12 +114,9 @@ class MultipleRangeTests(unittest.TestCase):
             with patch.object(configured.sources, 'prepare', return_value=sources):
                 batch = configured.process(tid, 1, 'offline', self.info, asdict(options), str(private), 'Video')
             self.assertEqual(len(batch.parts), 2)
-            if codec == 'original':
-                self.assertLess(batch.parts[0].start, .5)
-                self.assertTrue(self.manager.get_task(tid).get('warnings'))
-            else:
-                self.assertEqual([p.start for p in batch.parts], [.5, 2.5])
-                self.assertTrue(all(abs(float(self.engine._ffprobe_media(p.path)['format']['duration']) - 1) < .15 for p in batch.parts))
+            self.assertEqual([p.start for p in batch.parts], [.5, 2.5])
+            self.assertTrue(all(abs(float(self.engine._ffprobe_media(p.path)['format']['duration']) - 1) < .15 for p in batch.parts))
+            self.assertFalse(self.manager.get_task(tid).get('warnings'))
 
     def test_failure_never_falls_back_or_publishes_partial_group(self):
         tid, _, _, sources = self.prepare(audio_codec='mp3')

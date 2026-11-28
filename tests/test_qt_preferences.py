@@ -81,6 +81,62 @@ class QtPreferencesTests(unittest.TestCase):
         self.assertEqual(json.loads(self.path.read_text())["workers"], 7)
         self.assertFalse(preferences.timer.isActive())
 
+    def test_incomplete_ranges_do_not_block_autosaving_other_preferences(self):
+        window, _ = self.window()
+        warnings = []
+        window.preferences.message.connect(lambda *message: warnings.append(message))
+        editor = window.output_controls.ranges.editor
+        editor.setPlainText('1 -')
+        window.quality_combo.setCurrentText('720p')
+        with patch('ui.main_window.QFileDialog.getExistingDirectory', return_value=self.temporary.name):
+            window.choose_folder()
+        QTest.qWait(300)
+        self.assertTrue(self.path.is_file())
+        saved = json.loads(self.path.read_text())
+        self.assertEqual(saved['last_folder'], self.temporary.name)
+        self.assertEqual(saved['quality'], '720p')
+        self.assertEqual(saved['trim_ranges'], '')
+        self.assertEqual(editor.toPlainText(), '1 -')
+        self.assertFalse(warnings)
+
+    def test_incomplete_ranges_keep_the_last_saved_or_pending_valid_ranges(self):
+        self.path.write_text(json.dumps({'trim_ranges': '1 - 2'}), encoding='utf-8')
+        window, _ = self.window()
+        editor = window.output_controls.ranges.editor
+        editor.setPlainText('2 -')
+        window.quality_combo.setCurrentText('720p')
+        self.assertTrue(window.preferences.flush())
+        self.assertEqual(json.loads(self.path.read_text())['trim_ranges'], '1 - 2')
+        editor.setPlainText('2 - 3')
+        editor.setPlainText('3 -')
+        window.workers_spin.setValue(5)
+        self.assertTrue(window.preferences.flush())
+        saved = json.loads(self.path.read_text())
+        self.assertEqual(saved['trim_ranges'], '2 - 3')
+        self.assertEqual(saved['workers'], 5)
+        self.assertEqual(editor.toPlainText(), '3 -')
+        self.assertTrue(window.preferences.close())
+        restored, _ = self.window()
+        self.assertEqual(restored.output_controls.ranges.editor.toPlainText(), '2 - 3')
+
+    def test_a_range_draft_still_blocks_queue_admission_and_can_be_corrected(self):
+        window, _ = self.window()
+        window.folder = self.temporary.name
+        editor = window.output_controls.ranges.editor
+        editor.setPlainText('1 -')
+        self.assertTrue(window.preferences.flush())
+        with patch.object(window.controller.manager, 'submit_link') as submit, \
+                patch.object(window, '_show_message') as message:
+            self.assertFalse(window._submit_links(['https://example.com/video'], expand_playlist=False))
+        submit.assert_not_called()
+        self.assertEqual(message.call_args.args[1], 'Invalid trim range')
+        editor.setPlainText('1 - 2')
+        self.assertTrue(window.preferences.flush())
+        self.assertEqual(json.loads(self.path.read_text())['trim_ranges'], '1 - 2')
+        editor.clear()
+        self.assertTrue(window.preferences.flush())
+        self.assertEqual(json.loads(self.path.read_text())['trim_ranges'], '')
+
     def test_processing_limits_restore_apply_live_and_persist(self):
         self.path.write_text(json.dumps(dict(video_workers=2, ffmpeg_threads=3)), encoding="utf-8")
         manager = TaskManager()
@@ -228,15 +284,45 @@ class QtPreferencesTests(unittest.TestCase):
         window, _ = self.window()
         window.show()
         window.quality_combo.setCurrentText("720p")
-        with patch.object(window.preferences.store, "save", side_effect=PermissionError("locked")):
+        with patch.object(window.preferences.store, "save", side_effect=PermissionError("locked")) as save:
             window.close()
-        self.assertFalse(window._closing)
-        self.assertTrue(window.isVisible())
-        self.assertEqual(len(window._message_boxes), 1)
-        next(iter(window._message_boxes)).done(QMessageBox.StandardButton.Ok)
+            warning = next(iter(window._message_boxes))
+            for _ in range(4):
+                window.close()
+                window.shutdown_flow.schedule_finish()
+                self.app.processEvents()
+                self.assertFalse(window._closing)
+                self.assertFalse(window._allow_close)
+                self.assertFalse(window.controller.manager._shutdown_event.is_set())
+                self.assertTrue(window.isVisible())
+                self.assertTrue(warning.isVisible())
+                self.assertEqual(len(window._message_boxes), 1)
+            save.assert_called_once()
+        warning.done(QMessageBox.StandardButton.Ok)
         finish_window_close(window)
         self.assertTrue(window._allow_close)
         self.assertFalse(window.isVisible())
+
+    def test_close_time_save_failure_keeps_the_previous_settings_until_acknowledged(self):
+        self.path.write_text(json.dumps({'quality': '1080p', 'workers': 3}), encoding='utf-8')
+        original = self.path.read_bytes()
+        window, _ = self.window()
+        window.show()
+        window.quality_combo.setCurrentText('720p')
+        with patch.object(window.preferences.store, 'save', side_effect=PermissionError('locked')):
+            window.close()
+            window.close()
+            for _ in range(5):
+                self.app.processEvents()
+            self.assertEqual(self.path.read_bytes(), original)
+            self.assertFalse(window._allow_close)
+            self.assertFalse(window.controller.manager._closing)
+            warning = next(box for box in window._message_boxes
+                           if box.property('_message_key') == 'Preferences warning')
+            warning.done(QMessageBox.StandardButton.Ok)
+            finish_window_close(window)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertTrue(window._allow_close)
 
 
 if __name__ == "__main__":

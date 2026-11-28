@@ -279,7 +279,7 @@ class QueuePersistenceTests(unittest.TestCase):
         document = json.dumps(self.snapshot(manager))
         self.assertNotIn('temporary', document)
         self.assertNotIn('expiring', document)
-        self.assertNotIn('process', document)
+        self.assertNotIn('"process":', document)
 
     def test_snapshot_and_disk_write_run_off_gui_thread_and_keep_timers_running(self):
         manager = self.manager()
@@ -474,6 +474,69 @@ class QueuePersistenceTests(unittest.TestCase):
             self.assertFalse(window._allow_close)
             warning = next(box for box in window._message_boxes if box.property('_message_key') == 'Queue warning')
             self.assertIn('could not be saved', warning.text())
+            window.shutdown_flow.schedule_finish()
+            window.shutdown_flow.schedule_finish()
+            self.app.processEvents()
+            self.app.processEvents()
+            self.assertFalse(window._allow_close)
+            self.assertTrue(window.isVisible())
+            self.assertTrue(warning.isVisible())
             warning.done(QMessageBox.StandardButton.Ok)
             self.wait(lambda: window._allow_close)
             self.assertTrue(window._allow_close)
+
+    def test_close_time_save_thread_failure_waits_for_warning_acknowledgement(self):
+        manager = self.manager()
+        with patch.object(manager, 'set_worker_count'):
+            window = MainWindow(manager, settings_path=self.folder / 'settings.json')
+        self.windows.append(window)
+        window.show()
+        persistence = window.queue_persistence
+        persistence.store.save(self.snapshot(manager))
+        original = persistence.store.path.read_bytes()
+        self.add(manager)
+        with patch('ui.queue_persistence.threading.Thread.start', side_effect=RuntimeError('cannot start thread')):
+            window.close()
+            window.controller.poll()
+            self.wait(lambda: window._queue_closed)
+            # Drain the queued closed signal and additional finish notifications.
+            window.shutdown_flow.schedule_finish()
+            for _ in range(5):
+                self.app.processEvents()
+            self.assertFalse(window._allow_close)
+            self.assertTrue(window.isVisible())
+            warning = next(box for box in window._message_boxes if box.property('_message_key') == 'Queue warning')
+            self.assertTrue(warning.isVisible())
+            self.assertIn('cannot start thread', warning.detailedText())
+            self.assertEqual(persistence.store.path.read_bytes(), original)
+            warning.done(QMessageBox.StandardButton.Ok)
+            self.wait(lambda: window._allow_close)
+        self.assertFalse(window.isVisible())
+
+    def test_update_handoff_failure_waits_for_a_separate_warning_after_queue_failure(self):
+        manager = self.manager()
+        with patch.object(manager, 'set_worker_count'):
+            window = MainWindow(manager, settings_path=self.folder / 'settings.json')
+        self.windows.append(window)
+        window.show()
+        window._update_on_close = True
+        with patch('ui.queue_persistence.threading.Thread.start', side_effect=RuntimeError('cannot start thread')), \
+                patch.object(window.updater, 'apply_on_exit', side_effect=OSError('helper unavailable')) as install:
+            window.close()
+            self.wait(lambda: window._queue_closed)
+            self.assertFalse(window._allow_close)
+            install.assert_not_called()
+            warning = next(box for box in window._message_boxes if box.property('_message_key') == 'Queue warning')
+            warning.done(QMessageBox.StandardButton.Ok)
+            self.wait(lambda: bool(window._message_boxes))
+            update_warning = next(iter(window._message_boxes))
+            self.assertEqual(update_warning.detailedText(), 'helper unavailable')
+            window.shutdown_flow.schedule_finish()
+            for _ in range(5):
+                self.app.processEvents()
+            self.assertTrue(update_warning.isVisible())
+            self.assertFalse(window._allow_close)
+            install.assert_called_once()
+            update_warning.done(QMessageBox.StandardButton.Ok)
+            self.wait(lambda: window._allow_close)
+        self.assertFalse(window.isVisible())
