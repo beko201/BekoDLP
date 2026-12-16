@@ -25,17 +25,21 @@ def validate_source_options(task):
         raise ValueError('This output profile does not include audio.')
 
 
-def downloadable(fmt):
+def has_media_stream(fmt):
     media = any(fmt.get(key) not in (None, '', 'none') for key in ('vcodec', 'acodec'))
     # Some generic HTML5 extractors know the container but not its codecs.
     # "none" means absent; a missing codec means unknown until FFprobe inspects it.
     if not media and not (fmt.get('vcodec') == 'none' and fmt.get('acodec') == 'none'):
         media = fmt.get('ext') in {'mp4', 'webm', 'mkv', 'mov', 'avi', 'm4v', 'flv', 'ts', 'm2ts',
             'mpg', 'mpeg', 'ogv', 'wav', 'mp3', 'm4a', 'aac', 'opus', 'ogg', 'flac', 'aiff', 'mka', '3gp'}
+    return bool(media)
+
+
+def downloadable(fmt):
     return (isinstance(fmt.get('format_id'), str) and
             bool(re.fullmatch(r'[A-Za-z0-9_.:-]{1,256}', fmt['format_id'])) and
             bool(fmt.get('url')) and not fmt.get('has_drm') and
-            media)
+            has_media_stream(fmt))
 
 
 SOURCE_FILE_UNAVAILABLE = 'No combined video and audio source file is available. Turn off source file mode to merge separate streams.'

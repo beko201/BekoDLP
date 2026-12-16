@@ -314,8 +314,10 @@ class YTFormat:
         self.width = fmt.get('width')
         # Resolution labels describe the shorter side (144x256 is a 144p Short).
         self.quality_height = min(self.height, self.width) if self.height and self.width else self.height
-        vcodec = fmt.get('vcodec') or 'none'
-        acodec = fmt.get('acodec') or 'none'
+        # Only the literal 'none' means a track is absent. X/HLS and generic
+        # HTTP formats may omit codec names; FFprobe resolves those after download.
+        vcodec = fmt.get('vcodec') or None
+        acodec = fmt.get('acodec') or None
         self.video_codec = vcodec if vcodec != 'none' else None
         self.audio_codec = acodec if acodec != 'none' else None
         self.codec_rank = _video_codec_rank(self.video_codec)
@@ -339,9 +341,11 @@ class YTFormat:
                 log_warning("Could not estimate the format size", error, [("format", self.format_id)],
                             once_key=("format_size_estimate", self.format_id))
                 self._filesize = 0
-        self.is_progressive = (vcodec != 'none' and acodec != 'none')
-        self.only_video = (vcodec != 'none' and acodec == 'none')
-        self.only_audio = (vcodec == 'none' and acodec != 'none')
+        from source_formats import has_media_stream
+        media = has_media_stream(fmt) and not fmt.get('has_drm')
+        self.is_progressive = media and (vcodec != 'none' and acodec != 'none')
+        self.only_video = media and (vcodec != 'none' and acodec == 'none')
+        self.only_audio = media and (vcodec == 'none' and acodec != 'none')
 
     @property
     def filesize(self):
