@@ -2,7 +2,7 @@
 
 An independent Windows app for downloading videos, audio, and playlists from YouTube and other sites supported by [yt-dlp](https://github.com/yt-dlp/yt-dlp). Choose your output format, trim clips, and manage downloads through an English or Turkish interface.
 
-The current source version is **1.2.1**. The portable application targets **Windows x64**.
+The current source version is **1.2.2**. The portable application targets **Windows x64**.
 BekoDLP uses yt-dlp for downloading and FFmpeg for media processing, with a
 PySide6/Qt interface. It is not affiliated with the yt-dlp project.
 
